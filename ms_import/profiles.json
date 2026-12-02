@@ -1,0 +1,16 @@
+{
+  "Bläserkreis": {
+    "collections": [
+      "Posaunenchor",
+      "Bläserkreis"
+    ],
+    "genres": [
+      "Stück"
+    ]
+  },
+  "Sinfonieorchester": {
+    "collections": [
+      "Sinfonieorchester"
+    ]
+  }
+}
