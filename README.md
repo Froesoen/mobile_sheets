@@ -1,6 +1,5 @@
-# mobile_sheets
+# ms_import
 
-Werkzeug A: Import neuer Noten für MobileSheets (PDF + CSV). Projekt liegt in `ms_import/`, das Zielbild in `docs/ZIELBILD.md`.
-
-Start: `ms_import/start.bat`, danach http://localhost:8765. Voraussetzungen: Python, Tesseract (deu), Ghostscript, optional `claude` im Pfad.
-`settings.json` entsteht beim ersten Speichern der Einstellungen, `work/` wird automatisch angelegt.
+Ordnerstruktur: app.py, dbread.py, profiles.json, requirements.txt, start.bat, static/index.html.
+Start: start.bat. Danach http://localhost:8765. Voraussetzungen: Tesseract (deu), Ghostscript, optional claude im Pfad.
+settings.json entsteht beim ersten Speichern der Einstellungen. Der Ordner work/ wird automatisch angelegt.

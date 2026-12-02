@@ -1,0 +1,703 @@
+"""ms_import - Werkzeug A: Import neuer Noten fuer MobileSheets (PDF + CSV)."""
+import csv, difflib, json, os, re, shutil, subprocess, sys, threading, uuid
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+try:
+    import pymupdf
+except ImportError:  # aeltere PyMuPDF-Versionen
+    import fitz as pymupdf
+from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi.responses import FileResponse
+
+import dbread
+
+BASE = Path(__file__).parent
+WORK = BASE / "work"
+UPLOADS, OCRDIR, DBDIR = WORK / "uploads", WORK / "ocr", WORK / "db"
+for d in (UPLOADS, OCRDIR, DBDIR):
+    d.mkdir(parents=True, exist_ok=True)
+
+LIST_FIELDS = ["composers", "artists", "albums", "genres", "keys", "signatures", "custom",
+               "tempos", "setlists", "collections", "customgroups", "keywords"]
+CSV_COLUMNS = ["title", "albums", "artists", "genres", "composers", "keys", "signatures",
+               "custom", "tempos", "pages", "setlists", "collections", "customgroups", "keywords"]
+
+DEFAULTS = {
+    "output_dir": "", "localstate_dir": "", "lib_csv": "",
+    "ocr_mode": "auto", "ocr_lang": "deu", "ocr_psm": "11", "ocr_pages": "",
+    "use_ai": True, "claude_cmd": "claude", "ai_timeout": 300, "csv_delimiter": ";",
+}
+
+LOCK = threading.RLock()
+POOL = ThreadPoolExecutor(max_workers=2)
+TEXTS = {}  # item-id -> Liste Seitentexte
+LIB = dbread.empty_library("Noch nicht geladen")
+STATE = {"ver": 0, "libver": 0, "items": [], "merge": False, "merge_name": "",
+         "db": {"selected": "", "msg": "", "dbs": []}, "done": []}
+
+
+def load_json(p, default):
+    try:
+        return json.loads(Path(p).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return default
+
+
+SETTINGS = {**DEFAULTS, **load_json(BASE / "settings.json", {})}
+if not SETTINGS["localstate_dir"]:
+    SETTINGS["localstate_dir"] = dbread.default_localstate()
+
+
+def save_settings():
+    (BASE / "settings.json").write_text(json.dumps(SETTINGS, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+def bump(lib=False):
+    with LOCK:
+        STATE["ver"] += 1
+        if lib:
+            STATE["libver"] += 1
+
+
+# ----------------------------------------------------------------- Datenbank
+def scan_dbs():
+    STATE["db"]["dbs"] = dbread.find_dbs(SETTINGS["localstate_dir"])
+    return STATE["db"]["dbs"]
+
+
+def load_db(path):
+    """Kopiert die gewaehlte DB neu und liest sie. Rueckfall auf CSV oder leer."""
+    global LIB
+    db = STATE["db"]
+    db["selected"] = path or ""
+    if path:
+        try:
+            copy = dbread.copy_db(path, DBDIR)
+            LIB = dbread.read_library(copy)
+            db["msg"] = f"DB-Kopie geladen: {LIB['songs']} Songs. {LIB['msg']}".strip()
+            bump(True)
+            return
+        except Exception as e:  # noqa: BLE001
+            db["msg"] = f"DB nicht nutzbar ({e}). "
+    else:
+        db["msg"] = ""
+    csvp = SETTINGS.get("lib_csv")
+    if csvp and os.path.isfile(csvp):
+        try:
+            LIB = dbread.read_library_csv(csvp, SETTINGS["csv_delimiter"])
+            db["msg"] += f"Rueckfall: Bibliotheks-CSV ({LIB['songs']} Songs)."
+            bump(True)
+            return
+        except Exception as e:  # noqa: BLE001
+            db["msg"] += f"CSV-Fehler: {e}. "
+    LIB = dbread.empty_library()
+    db["msg"] += "Ohne Abgleich (keine Bibliothek)."
+    bump(True)
+
+
+def startup_db():
+    dbs = scan_dbs()
+    if len(dbs) == 1:
+        load_db(dbs[0]["path"])
+    elif len(dbs) > 1:
+        STATE["db"]["msg"] = f"{len(dbs)} Datenbanken gefunden - bitte eine waehlen."
+    else:
+        load_db("")
+        STATE["db"]["msg"] = "Keine MobileSheets-DB gefunden. " + STATE["db"]["msg"]
+
+
+# ------------------------------------------------------------ Namen/Pruefung
+def flip_name(n):
+    n = n.strip()
+    if n.count(",") == 1:
+        a, b = [x.strip() for x in n.split(",")]
+        if a and b:
+            return f"{b} {a}"
+    return n
+
+
+def split_vals(s):
+    return [v.strip() for v in (s or "").split("|") if v.strip()]
+
+
+def join_vals(vals):
+    seen, out = set(), []
+    for v in vals:
+        if v.casefold() not in seen:
+            seen.add(v.casefold())
+            out.append(v)
+    return "|".join(out)
+
+
+def check_song(song, fname=""):
+    """Setzt Namensform und erzeugt Warnungen (Duplikat, DB-Schreibweise)."""
+    warn = []
+    for f in ("composers", "artists"):
+        names = [flip_name(v) for v in split_vals(song.get(f))]
+        song[f] = join_vals(names)
+        for n in names:
+            k = dbread.name_key(n)
+            hit = LIB["keymap"][f].get(k)
+            if hit and hit != n:
+                warn.append(f"{f}: in DB als \u00bb{hit}\u00ab")
+            elif not hit and LIB["keymap"][f]:
+                sim = dbread.similar(k, LIB["keymap"][f])
+                if sim:
+                    warn.append(f"{f}: \u00e4hnlich in DB \u00bb{sim}\u00ab")
+    song["dup"] = False
+    hits = LIB["titles"].get(dbread.norm_title(song.get("title")), [])
+    if hits:
+        mine = {dbread.name_key(n) for n in split_vals(song.get("composers"))}
+        strong = [h for h in hits if not mine or not h["composers"] or (mine & h["composers"])]
+        if strong:
+            song["dup"] = True
+            warn.append("Duplikat in DB: \u00bb" + strong[0]["title"] + "\u00ab")
+        else:
+            warn.append("Gleicher Titel mit anderem Komponisten in DB")
+    if fname and fname.casefold() in LIB["files"]:
+        warn.append("Dateiname bereits in DB")
+    if song.get("conf") is not None and song["conf"] < 0.7:
+        warn.append(f"Unsicher ({song['conf']:.2f})")
+    song["warn"] = warn
+    return song
+
+
+def new_song(**kw):
+    s = {"title": "", "pages": "", "conf": None, "warn": [], "dup": False}
+    s.update({f: "" for f in LIST_FIELDS})
+    s.update(kw)
+    return s
+
+
+# ---------------------------------------------------------------------- PDF
+def parse_pages(s, n):
+    out = []
+    for part in re.split(r"[,;]", s or ""):
+        part = part.strip()
+        if not part:
+            continue
+        m = re.fullmatch(r"(\d+)(?:\s*-\s*(\d+))?", part)
+        if not m:
+            raise ValueError(f"Ungueltige Seitenangabe: {part}")
+        a, b = int(m[1]), int(m[2] or m[1])
+        out.append((max(1, a), min(n, b)))
+    return out
+
+
+def fmt_pages(ranges):
+    return ",".join(str(a) if a == b else f"{a}-{b}" for a, b in ranges)
+
+
+def pdf_texts(path):
+    with pymupdf.open(path) as doc:
+        return [p.get_text("text") for p in doc]
+
+
+def run_ocr(src, dst, cfg):
+    cmd = [sys.executable, "-m", "ocrmypdf", "-l", cfg["ocr_lang"],
+           "--tesseract-pagesegmode", str(cfg["ocr_psm"]), "--force-ocr"]
+    if cfg["ocr_pages"]:
+        cmd += ["--pages", cfg["ocr_pages"]]
+    cmd += [str(src), str(dst)]
+    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if r.returncode != 0:
+        raise RuntimeError((r.stderr or r.stdout).strip()[-400:])
+
+
+# ---------------------------------------------------------------- Heuristik
+def norm(s):
+    return " ".join(re.sub(r"[^\w\s]", " ", (s or "").casefold()).split())
+
+
+TOC_LINE = re.compile(r"^(?P<t>.*?\w.*?)[\s.\-\u2013\u00b7\u2026_]*?(?P<p>\d{1,3})?\s*$")
+COMP_RE = re.compile(r"^(?:Musik|Komponist|Komp\.|Melodie|Melodie und Satz|Text und Melodie|Music)\s*[:\-]?\s*(.+)$", re.I)
+ARR_RE = re.compile(r"^(?:Satz|Arr\.|Arrangement|Bearb\.|Bearbeitung|Arranged by)\s*[:\-]?\s*(.+)$", re.I)
+
+
+def parse_toc(text):
+    out = []
+    for line in (text or "").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        m = TOC_LINE.match(line)
+        title = (m.group("t") if m else line).strip(" .-\u2013\u00b7\u2026_\t")
+        page = int(m.group("p")) if m and m.group("p") else None
+        if len(title) >= 2:
+            out.append((title, page))
+    return out
+
+
+def best_page_for(title, texts, start=0):
+    nt = norm(title)
+    best, bp = 0.0, None
+    for i in range(start, len(texts)):
+        lines = [norm(l) for l in texts[i].splitlines() if l.strip()]
+        page_norm = " ".join(lines)
+        if nt and nt in page_norm:
+            return i, 1.0
+        for l in lines[:12]:
+            r = difflib.SequenceMatcher(None, nt, l).ratio()
+            if r > best:
+                best, bp = r, i
+    return (bp, best) if best >= 0.8 else (None, best)
+
+
+def first_title_line(text):
+    for l in text.splitlines():
+        l = l.strip()
+        letters = sum(c.isalpha() for c in l)
+        if 3 <= len(l) <= 80 and letters >= 0.6 * len(l):
+            return l
+    return ""
+
+
+def guess_people(text):
+    comp, arr = [], []
+    for l in text.splitlines()[:25]:
+        l = l.strip()
+        if (m := COMP_RE.match(l)):
+            comp.append(m.group(1).strip())
+        elif (m := ARR_RE.match(l)):
+            arr.append(m.group(1).strip())
+    return "|".join(comp), "|".join(arr)
+
+
+def heuristic(item, texts):
+    n = len(texts)
+    toc = parse_toc(item["ctx"].get("toc", ""))
+    off = int(item["ctx"].get("offset") or 0)
+    album = Path(item["name"]).stem
+    songs = []
+    with_pages = [t for t in toc if t[1] is not None]
+    if len(with_pages) >= 2:
+        starts = sorted((max(1, min(n, p + off)), t) for t, p in with_pages)
+        for i, (a, t) in enumerate(starts):
+            b = starts[i + 1][0] - 1 if i + 1 < len(starts) else n
+            pi, r = best_page_for(t, texts[a - 1:a])
+            songs.append(new_song(title=t, pages=fmt_pages([(a, max(a, b))]), albums=album,
+                                  conf=0.9 if pi is not None else 0.6))
+    elif len(toc) >= 2:
+        pos, found = 0, []
+        for t, _ in toc:
+            pi, r = best_page_for(t, texts, pos)
+            found.append((t, pi, r))
+            if pi is not None:
+                pos = pi
+        valid = [i for i, f in enumerate(found) if f[1] is not None]
+        for k, i in enumerate(valid):
+            t, pi, r = found[i]
+            start = pi + 1
+            end = found[valid[k + 1]][1] if k + 1 < len(valid) else n
+            songs.append(new_song(title=t, pages=fmt_pages([(start, max(start, end))]),
+                                  albums=album, conf=round(r, 2)))
+        for t, pi, r in found:
+            if pi is None:
+                songs.append(new_song(title=t, conf=0.3))
+    if not songs:
+        title = first_title_line(texts[0]) if texts else ""
+        comp, arr = guess_people(texts[0]) if texts else ("", "")
+        songs = [new_song(title=title or Path(item["name"]).stem, pages=f"1-{n}" if n else "",
+                          composers=comp, artists=arr, conf=0.4 if title else 0.2)]
+    return songs
+
+
+# ----------------------------------------------------------------------- KI
+def extract_json(txt):
+    a, b = txt.find("{"), txt.rfind("}")
+    if a < 0 or b < a:
+        raise ValueError("kein JSON in der Antwort")
+    return json.loads(txt[a:b + 1])
+
+
+def ai_extract(item, texts, mode):
+    cmd = shutil.which(SETTINGS["claude_cmd"])
+    if not cmd:
+        return None
+    pages = "\n".join(f"--- Seite {i + 1} ---\n{t[:1500]}" for i, t in enumerate(texts))[:60000]
+    known = ", ".join(n for n, _ in LIB["lists"]["composers"][:300])
+    ctx = item["ctx"]
+    hint = {"single": "Die PDF enthaelt genau EIN Stueck (ggf. mehrere Saetze).",
+            "multi": "Die PDF enthaelt MEHRERE Stuecke.", "auto": "Bestimme selbst, ob ein oder mehrere Stuecke enthalten sind."}[mode]
+    prompt = f"""Du extrahierst Metadaten aus OCR-Text von Noten-PDFs (Posaunenchor, Orchester u.a.).
+Antworte NUR mit JSON: {{"songs":[{{"title":"","pages":"1-3","composers":"Vorname Nachname|...","artists":"Arrangeur","genres":"","keys":"","signatures":"","custom":"","tempos":"","confidence":0.0}}]}}
+Regeln: Namen als "Vorname Nachname", mehrere Werte mit |. Nichts erfinden, unbekannte Felder leer lassen.
+Seiten sind PDF-Seiten (1 = erste). Konfidenz 0-1. {hint}
+Dateiname: {item['name']}  Seitenzahl: {item['npages']}
+Zusatzinfos: {ctx.get('note', '')}
+Seitenverschiebung (Druckseite 1 = PDF-Seite {int(ctx.get('offset') or 0) + 1})
+Inhaltsverzeichnis:
+{ctx.get('toc', '')}
+Bereits in der Datenbank vorhandene Komponisten (Schreibweise beachten): {known}
+OCR-Text:
+{pages}"""
+    r = subprocess.run([cmd, "-p", "--output-format", "json"], input=prompt, capture_output=True,
+                       text=True, encoding="utf-8", errors="replace", timeout=int(SETTINGS["ai_timeout"]))
+    if r.returncode != 0:
+        raise RuntimeError(r.stderr.strip()[-300:])
+    try:
+        outer = json.loads(r.stdout)
+        body = outer.get("result", r.stdout) if isinstance(outer, dict) else r.stdout
+    except ValueError:
+        body = r.stdout
+    data = extract_json(body if isinstance(body, str) else json.dumps(body))
+    out = []
+    for s in data.get("songs", []):
+        song = new_song(title=str(s.get("title", "")).strip(), pages=str(s.get("pages", "")).strip(),
+                        conf=float(s.get("confidence", 0.5) or 0.5))
+        for f in LIST_FIELDS:
+            if f in s and s[f]:
+                song[f] = "|".join(map(str, s[f])) if isinstance(s[f], list) else str(s[f])
+        out.append(song)
+    return out or None
+
+
+# ---------------------------------------------------------------- Verarbeitung
+def collapse_single(songs, item, n):
+    s = songs[0]
+    s["pages"] = f"1-{n}" if n else ""
+    for extra in songs[1:]:
+        s["composers"] = join_vals(split_vals(s["composers"]) + split_vals(extra["composers"]))
+    return [s]
+
+
+def analyze(item):
+    texts = TEXTS.get(item["id"], [])
+    n = item["npages"]
+    mode = item["mode"]
+    songs, how = None, "Heuristik"
+    if SETTINGS["use_ai"]:
+        try:
+            songs = ai_extract(item, texts, mode)
+            how = "KI" if songs else "Heuristik (claude fehlt)"
+        except Exception as e:  # noqa: BLE001
+            how = f"Heuristik (KI-Fehler: {str(e)[:120]})"
+            songs = None
+    if not songs:
+        songs = heuristic(item, texts)
+    if mode == "single" and len(songs) > 1:
+        songs = collapse_single(songs, item, n)
+    for s in songs:
+        if not s["pages"] and len(songs) == 1:
+            s["pages"] = f"1-{n}"
+        check_song(s, item["name"] if len(songs) == 1 else "")
+    item["songs"] = songs
+    item["how"] = how
+    item["detected"] = "mehrere" if len(songs) > 1 else "ein Song"
+
+
+def process(item):
+    iid = item["id"]
+    try:
+        item["status"] = "ocr"
+        bump()
+        texts = pdf_texts(item["path"])
+        chars = sum(len(t.strip()) for t in texts) / max(1, len(texts))
+        mode = SETTINGS["ocr_mode"]
+        if mode == "always" or (mode == "auto" and chars < 40):
+            dst = OCRDIR / f"{iid}.pdf"
+            try:
+                run_ocr(item["path"], dst, SETTINGS)
+                texts = pdf_texts(dst)
+                item["ocr"] = "OCR durchgefuehrt"
+            except Exception as e:  # noqa: BLE001
+                item["ocr"] = f"OCR fehlgeschlagen: {str(e)[:150]}"
+        else:
+            item["ocr"] = "Text vorhanden, kein OCR"
+        TEXTS[iid] = texts
+        item["status"] = "analyse"
+        bump()
+        analyze(item)
+        item["status"] = "bereit"
+    except Exception as e:  # noqa: BLE001
+        item["status"] = "fehler"
+        item["msg"] = str(e)[:300]
+        if not item["songs"]:
+            item["songs"] = [new_song(title=Path(item["name"]).stem, pages=f"1-{item['npages']}")]
+    bump()
+
+
+def find_item(iid):
+    for it in STATE["items"]:
+        if it["id"] == iid:
+            return it
+    raise HTTPException(404, "Eintrag nicht gefunden")
+
+
+# --------------------------------------------------------------------- Export
+def safe_name(s):
+    return re.sub(r'[<>:"/\\|?*]+', "_", s).strip(" .") or "song"
+
+
+def unique_stem(outdir, stem):
+    cand, i = stem, 2
+    while (outdir / f"{cand}.pdf").exists() or (outdir / f"{cand}.csv").exists():
+        cand = f"{stem}_{i}"
+        i += 1
+    return cand
+
+
+def write_csv(path, rows):
+    with open(path, "w", newline="", encoding="utf-8-sig") as f:
+        w = csv.writer(f, delimiter=SETTINGS["csv_delimiter"], quoting=csv.QUOTE_MINIMAL)
+        w.writerow(CSV_COLUMNS)
+        for r in rows:
+            w.writerow([r.get(c, "") for c in CSV_COLUMNS])
+
+
+def song_row(s, shift=0, n=None):
+    row = {c: s.get(c, "") for c in CSV_COLUMNS}
+    if shift:
+        row["pages"] = fmt_pages([(a + shift, b + shift) for a, b in parse_pages(s["pages"], 10**6)])
+    return row
+
+
+def validate_run():
+    errs = []
+    for it in STATE["items"]:
+        for i, s in enumerate(it["songs"], 1):
+            if not s["title"].strip():
+                errs.append(f"{it['name']}: Song {i} ohne Titel")
+            try:
+                if not parse_pages(s["pages"], it["npages"]):
+                    errs.append(f"{it['name']}: Song {i} ohne Seiten")
+            except ValueError as e:
+                errs.append(f"{it['name']}: Song {i}: {e}")
+    return errs
+
+
+def do_export():
+    out = Path(SETTINGS["output_dir"])
+    out.mkdir(parents=True, exist_ok=True)
+    written = []
+    items = STATE["items"]
+    if STATE["merge"]:
+        stem = unique_stem(out, safe_name(STATE["merge_name"] or (Path(items[0]["name"]).stem + "_zusammen")))
+        merged, rows, shift = pymupdf.open(), [], 0
+        for it in items:
+            with pymupdf.open(it["path"]) as src:
+                merged.insert_pdf(src)
+            rows += [song_row(s, shift) for s in it["songs"]]
+            shift += it["npages"]
+        merged.save(out / f"{stem}.pdf")
+        merged.close()
+        write_csv(out / f"{stem}.csv", rows)
+        written += [f"{stem}.pdf", f"{stem}.csv"]
+    else:
+        for it in items:
+            stem = unique_stem(out, safe_name(Path(it["name"]).stem))
+            shutil.copy2(it["path"], out / f"{stem}.pdf")
+            write_csv(out / f"{stem}.csv", [song_row(s) for s in it["songs"]])
+            written += [f"{stem}.pdf", f"{stem}.csv"]
+    return written
+
+
+# ------------------------------------------------------------------------ API
+app = FastAPI(title="ms_import")
+
+
+@app.on_event("startup")
+def _startup():
+    startup_db()
+
+
+@app.get("/")
+def index():
+    return FileResponse(BASE / "static" / "index.html")
+
+
+def public_item(it):
+    return {k: v for k, v in it.items() if k != "path"}
+
+
+@app.get("/api/state")
+def state():
+    with LOCK:
+        return {**{k: STATE[k] for k in ("ver", "libver", "merge", "merge_name", "db", "done")},
+                "items": [public_item(i) for i in STATE["items"]],
+                "settings": SETTINGS, "lib_msg": LIB["msg"], "lib_source": LIB["source"],
+                "tools": {"claude": bool(shutil.which(SETTINGS["claude_cmd"])),
+                          "tesseract": bool(shutil.which("tesseract")),
+                          "ghostscript": bool(shutil.which("gswin64c") or shutil.which("gs"))},
+                "profiles": load_json(BASE / "profiles.json", {}), "fields": LIST_FIELDS}
+
+
+@app.get("/api/lib")
+def lib():
+    return {f: [n for n, _ in v] for f, v in LIB["lists"].items()}
+
+
+@app.post("/api/settings")
+def set_settings(body: dict):
+    for k, v in body.items():
+        if k in DEFAULTS:
+            SETTINGS[k] = v
+    save_settings()
+    bump()
+    return {"ok": True}
+
+
+@app.post("/api/db/scan")
+def db_scan():
+    scan_dbs()
+    bump()
+    return {"dbs": STATE["db"]["dbs"]}
+
+
+@app.post("/api/db/select")
+def db_select(body: dict):
+    load_db(body.get("path") or "")
+    return {"ok": True}
+
+
+@app.post("/api/upload")
+async def upload(files: list[UploadFile] = File(...)):
+    for f in files:
+        if not f.filename.lower().endswith(".pdf"):
+            continue
+        iid = uuid.uuid4().hex[:8]
+        dst = UPLOADS / f"{iid}_{safe_name(f.filename)}"
+        dst.write_bytes(await f.read())
+        try:
+            with pymupdf.open(dst) as d:
+                n = d.page_count
+        except Exception:  # noqa: BLE001
+            dst.unlink(missing_ok=True)
+            continue
+        it = {"id": iid, "name": f.filename, "path": str(dst), "npages": n, "status": "wartet", "msg": "",
+              "ocr": "", "how": "", "detected": "", "mode": "auto",
+              "ctx": {"note": "", "toc": "", "offset": 0}, "songs": []}
+        with LOCK:
+            STATE["items"].append(it)
+        POOL.submit(process, it)
+    bump()
+    return {"ok": True}
+
+
+@app.put("/api/item/{iid}/songs")
+def put_songs(iid: str, body: dict):
+    it = find_item(iid)
+    songs = []
+    for s in body["songs"]:
+        ns = new_song()
+        ns.update({k: s.get(k, ns[k]) for k in ns if k not in ("warn", "dup")})
+        songs.append(check_song(ns, it["name"] if len(body["songs"]) == 1 else ""))
+    it["songs"] = songs
+    return {"songs": [{"warn": s["warn"], "dup": s["dup"]} for s in songs]}
+
+
+@app.put("/api/item/{iid}/ctx")
+def put_ctx(iid: str, body: dict):
+    it = find_item(iid)
+    it["ctx"].update({k: body[k] for k in ("note", "toc", "offset") if k in body})
+    if "mode" in body:
+        it["mode"] = body["mode"]
+    return {"ok": True}
+
+
+@app.post("/api/item/{iid}/reanalyze")
+def reanalyze(iid: str):
+    it = find_item(iid)
+    it["status"] = "analyse"
+    bump()
+
+    def job():
+        try:
+            analyze(it)
+            it["status"] = "bereit"
+        except Exception as e:  # noqa: BLE001
+            it["status"], it["msg"] = "fehler", str(e)[:300]
+        bump()
+
+    POOL.submit(job)
+    return {"ok": True}
+
+
+@app.delete("/api/item/{iid}")
+def del_item(iid: str):
+    it = find_item(iid)
+    STATE["items"].remove(it)
+    Path(it["path"]).unlink(missing_ok=True)
+    (OCRDIR / f"{iid}.pdf").unlink(missing_ok=True)
+    TEXTS.pop(iid, None)
+    bump()
+    return {"ok": True}
+
+
+@app.post("/api/move")
+def move(body: dict):
+    items = STATE["items"]
+    i = next((k for k, it in enumerate(items) if it["id"] == body["id"]), None)
+    j = i + (-1 if body["dir"] == "up" else 1) if i is not None else None
+    if i is not None and 0 <= j < len(items):
+        items[i], items[j] = items[j], items[i]
+    bump()
+    return {"ok": True}
+
+
+@app.post("/api/run/options")
+def run_options(body: dict):
+    STATE["merge"] = bool(body.get("merge"))
+    STATE["merge_name"] = body.get("merge_name", "")
+    return {"ok": True}
+
+
+@app.post("/api/apply_all")
+def apply_all(body: dict):
+    """Ergaenzt Werte in allen Songs (ueberschreibt nichts)."""
+    field, values = body["field"], split_vals(body.get("value", "")) if isinstance(body.get("value"), str) else body["value"]
+    if field not in LIST_FIELDS:
+        raise HTTPException(400, "Unbekanntes Feld")
+    for it in STATE["items"]:
+        for s in it["songs"]:
+            s[field] = join_vals(split_vals(s[field]) + values)
+            check_song(s, "")
+    bump()
+    return {"ok": True}
+
+
+@app.post("/api/apply_profile")
+def apply_profile(body: dict):
+    prof = load_json(BASE / "profiles.json", {}).get(body["name"])
+    if not prof:
+        raise HTTPException(404, "Profil nicht gefunden")
+    for it in STATE["items"]:
+        for s in it["songs"]:
+            for f, vals in prof.items():
+                if f in LIST_FIELDS:
+                    vals = vals if isinstance(vals, list) else [vals]
+                    s[f] = join_vals(split_vals(s[f]) + [str(v) for v in vals])
+            check_song(s, "")
+    bump()
+    return {"ok": True}
+
+
+@app.post("/api/run/start")
+def run_start():
+    if not STATE["items"]:
+        raise HTTPException(400, "Keine Dateien")
+    if any(i["status"] in ("wartet", "ocr", "analyse") for i in STATE["items"]):
+        raise HTTPException(400, "Verarbeitung laeuft noch")
+    if not SETTINGS["output_dir"]:
+        raise HTTPException(400, "Kein Ausgabeordner gesetzt (Einstellungen)")
+    errs = validate_run()
+    if errs:
+        raise HTTPException(400, "\n".join(errs))
+    STATE["done"] = do_export()
+    bump()
+    return {"written": STATE["done"]}
+
+
+@app.post("/api/run/reset")
+def run_reset():
+    for it in STATE["items"]:
+        Path(it["path"]).unlink(missing_ok=True)
+        (OCRDIR / f"{it['id']}.pdf").unlink(missing_ok=True)
+    STATE["items"].clear()
+    STATE["done"] = []
+    STATE["merge"], STATE["merge_name"] = False, ""
+    TEXTS.clear()
+    load_db(STATE["db"]["selected"])  # frische Kopie fuer den naechsten Lauf
+    bump()
+    return {"ok": True}
