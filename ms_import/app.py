@@ -27,6 +27,7 @@ DEFAULTS = {
     "output_dir": "", "localstate_dir": "", "lib_csv": "",
     "ocr_mode": "auto", "ocr_lang": "deu", "ocr_psm": "11", "ocr_pages": "",
     "use_ai": True, "claude_cmd": "claude", "ai_timeout": 300, "csv_delimiter": ";",
+    "filename_underscores": False,
 }
 
 LOCK = threading.RLock()
@@ -34,7 +35,8 @@ POOL = ThreadPoolExecutor(max_workers=2)
 TEXTS = {}  # item-id -> Liste Seitentexte
 LIB = dbread.empty_library("Noch nicht geladen")
 STATE = {"ver": 0, "libver": 0, "items": [], "merge": False, "merge_name": "",
-         "db": {"selected": "", "msg": "", "dbs": []}, "done": []}
+         "db": {"selected": "", "msg": "", "dbs": []}, "done": [],
+         "ctx": {"note": "", "toc": "", "offset": 0}}
 
 
 def load_json(p, default):
@@ -267,6 +269,9 @@ def guess_people(text):
 def heuristic(item, texts):
     n = len(texts)
     toc = parse_toc(item["ctx"].get("toc", ""))
+    multi_files = len(STATE["items"]) > 1
+    if multi_files:  # Seitenzahlen des gemeinsamen Verzeichnisses passen nur zu genau einer PDF
+        toc = [(t, None) for t, _ in toc]
     off = int(item["ctx"].get("offset") or 0)
     album = Path(item["name"]).stem
     songs = []
@@ -293,7 +298,7 @@ def heuristic(item, texts):
             songs.append(new_song(title=t, pages=fmt_pages([(start, max(start, end))]),
                                   albums=album, conf=round(r, 2)))
         for t, pi, r in found:
-            if pi is None:
+            if pi is None and not multi_files:
                 songs.append(new_song(title=t, conf=0.3))
     if not songs:
         title = first_title_line(texts[0]) if texts else ""
@@ -427,7 +432,10 @@ def find_item(iid):
 
 # --------------------------------------------------------------------- Export
 def safe_name(s):
-    return re.sub(r'[<>:"/\\|?*]+', "_", s).strip(" .") or "song"
+    s = re.sub(r'[<>:"/\\|?*]+', "_", s).strip(" .") or "song"
+    if SETTINGS.get("filename_underscores"):
+        s = re.sub(r"\s+", "_", s)
+    return s
 
 
 def unique_stem(outdir, stem):
@@ -508,7 +516,7 @@ def index():
 
 
 def public_item(it):
-    return {k: v for k, v in it.items() if k != "path"}
+    return {k: v for k, v in it.items() if k not in ("path", "ctx")}
 
 
 @app.get("/api/state")
@@ -516,9 +524,11 @@ def state():
     with LOCK:
         return {**{k: STATE[k] for k in ("ver", "libver", "merge", "merge_name", "db", "done")},
                 "items": [public_item(i) for i in STATE["items"]],
-                "settings": SETTINGS, "lib_msg": LIB["msg"], "lib_source": LIB["source"],
+                "settings": SETTINGS, "lib_msg": LIB["msg"], "lib_source": LIB["source"], "ctx": STATE["ctx"],
                 "tools": {"claude": bool(shutil.which(SETTINGS["claude_cmd"])),
-                          "tesseract": bool(shutil.which("tesseract")),
+                          "tesseract": bool(shutil.which("tesseract")) or any(os.path.exists(p) for p in (
+                              r"C:\Program Files\Tesseract-OCR\tesseract.exe",
+                              r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe")),
                           "ghostscript": bool(shutil.which("gswin64c") or shutil.which("gs"))},
                 "profiles": load_json(BASE / "profiles.json", {}), "fields": LIST_FIELDS}
 
@@ -567,7 +577,7 @@ async def upload(files: list[UploadFile] = File(...)):
             continue
         it = {"id": iid, "name": f.filename, "path": str(dst), "npages": n, "status": "wartet", "msg": "",
               "ocr": "", "how": "", "detected": "", "mode": "auto",
-              "ctx": {"note": "", "toc": "", "offset": 0}, "songs": []}
+              "ctx": STATE["ctx"], "songs": []}
         with LOCK:
             STATE["items"].append(it)
         POOL.submit(process, it)
@@ -612,6 +622,35 @@ def reanalyze(iid: str):
 
     POOL.submit(job)
     return {"ok": True}
+
+
+@app.put("/api/ctx")
+def put_ctx_all(body: dict):
+    STATE["ctx"].update({k: body[k] for k in ("note", "toc", "offset") if k in body})
+    return {"ok": True}
+
+
+@app.post("/api/reanalyze_all")
+def reanalyze_all():
+    for it in list(STATE["items"]):
+        if it["status"] in ("bereit", "fehler"):
+            reanalyze(it["id"])
+    return {"ok": True}
+
+
+@app.post("/api/pick")
+def pick(body: dict):
+    # Oeffnet auf dem Rechner des Servers einen Ordner- oder Dateidialog (tkinter)
+    kind, init = body.get("kind", "dir"), body.get("initial", "") or ""
+    start = init if os.path.isdir(init) else (os.path.dirname(init) if init and os.path.isdir(os.path.dirname(init)) else "")
+    fn = "askdirectory" if kind == "dir" else "askopenfilename"
+    code = ("import tkinter as tk\nfrom tkinter import filedialog\nr = tk.Tk()\nr.withdraw()\n"
+            "r.attributes('-topmost', True)\n"
+            "print(filedialog." + fn + "(initialdir=" + repr(start) + " or None))")
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, encoding="utf-8",
+                       errors="replace", env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+    path = r.stdout.strip()
+    return {"path": os.path.normpath(path) if path else "", "err": r.stderr.strip()[-200:] if r.returncode else ""}
 
 
 @app.delete("/api/item/{iid}")
@@ -697,6 +736,7 @@ def run_reset():
     STATE["items"].clear()
     STATE["done"] = []
     STATE["merge"], STATE["merge_name"] = False, ""
+    STATE["ctx"].update({"note": "", "toc": "", "offset": 0})
     TEXTS.clear()
     load_db(STATE["db"]["selected"])  # frische Kopie fuer den naechsten Lauf
     bump()
