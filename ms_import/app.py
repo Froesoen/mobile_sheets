@@ -28,6 +28,7 @@ DEFAULTS = {
     "ocr_mode": "auto", "ocr_lang": "deu", "ocr_psm": "11", "ocr_pages": "",
     "use_ai": True, "claude_cmd": "claude", "ai_timeout": 300, "csv_delimiter": ";",
     "filename_underscores": False,
+    "embed_single": True, "pdf_meta_xmp": True, "pdf_multi_sep": ", ",
 }
 
 LOCK = threading.RLock()
@@ -161,12 +162,12 @@ def check_song(song, fname=""):
         warn.append("Dateiname bereits in DB")
     if song.get("conf") is not None and song["conf"] < 0.7:
         warn.append(f"Unsicher ({song['conf']:.2f})")
-    song["warn"] = warn
+    song["warn"] = list(song.get("note", [])) + warn
     return song
 
 
 def new_song(**kw):
-    s = {"title": "", "pages": "", "conf": None, "warn": [], "dup": False}
+    s = {"title": "", "pages": "", "conf": None, "warn": [], "dup": False, "note": []}
     s.update({f: "" for f in LIST_FIELDS})
     s.update(kw)
     return s
@@ -266,6 +267,102 @@ def guess_people(text):
     return "|".join(comp), "|".join(arr)
 
 
+GENERIC_NAME = re.compile(r"^(scan|img|image|bild|dokument|document|doc|noten|file|datei|unbenannt|untitled|neu|new)?[\s_-]*\d*$", re.I)
+NOT_TITLE = re.compile(
+    r"^(?:©|\(c\)|copyright|www\.|http|seite\b|page\b|partitur\b|score\b|stimme\b)"
+    r"|^(?:\d\.\s*)?(?:posaune|trompete|horn|tuba|euphonium|flöte|oboe|klarinette|fagott|violine|bratsche|cello"
+    r"|kontrabass|schlagzeug|pauke|bariton|tenorhorn|flügelhorn)\s*[\dIVX]*(?:\s+in\s+\w+)?$", re.I)
+
+
+def clean_stem(name):
+    # Dateiname ohne Endung, Unterstriche als Leerzeichen, ohne fuehrende Nummerierung
+    s = re.sub(r"_+", " ", Path(name).stem)
+    s = re.sub(r"^\s*(?:\d{1,3}\s*[-.)]\s+|0\d\s+)", "", s)
+    s = re.sub(r"\s+", " ", s).strip(" -.")
+    return "" if GENERIC_NAME.match(s) else s
+
+
+def plausible_title(t):
+    t = t.strip()
+    letters = sum(c.isalpha() for c in t)
+    return 3 <= len(t) <= 90 and letters >= 0.6 * len(t) and not NOT_TITLE.match(t)
+
+
+def name_sim(a, b):
+    # Aehnlichkeit 0..1; ignoriert Leerzeichen und prueft bei "A - B" auch die Teile einzeln
+    best = 0.0
+    for pa in [a] + re.split(r"\s+[-\u2013]\s+", a):
+        for pb in [b] + re.split(r"\s+[-\u2013]\s+", b):
+            na, nb = norm(pa).replace(" ", ""), norm(pb).replace(" ", "")
+            if not na or not nb:
+                continue
+            r = difflib.SequenceMatcher(None, na, nb).ratio()
+            short, long_ = sorted((na, nb), key=len)
+            if len(short) >= 4 and short in long_ and len(short) >= 0.4 * len(long_):
+                r = max(r, 0.8)
+            best = max(best, r)
+    return best
+
+
+def title_candidates(pdfpath, pages=2):
+    # Textzeilen der ersten Seiten mit Schriftgroesse; benachbarte gleich grosse Zeilen werden verbunden
+    out = []
+    try:
+        with pymupdf.open(pdfpath) as doc:
+            for pno in range(min(pages, doc.page_count)):
+                lines = []
+                for b in doc[pno].get_text("dict").get("blocks", []):
+                    for ln in b.get("lines", []):
+                        spans = [sp for sp in ln.get("spans", []) if sp.get("text", "").strip()]
+                        if spans:
+                            lines.append(("".join(sp["text"] for sp in spans).strip(),
+                                          max(sp["size"] for sp in spans), ln["bbox"][1]))
+                lines.sort(key=lambda x: x[2])
+                cur = None
+                for txt, size, y in lines:
+                    if cur and abs(cur[1] - size) < 0.8 and 1 <= y - cur[2] < 2.2 * size and len(cur[0]) + len(txt) < 90:
+                        cur = (cur[0] + " " + txt, size, y)
+                    else:
+                        if cur:
+                            out.append((*cur, pno))
+                        cur = (txt, size, y)
+                if cur:
+                    out.append((*cur, pno))
+    except Exception:  # noqa: BLE001
+        pass
+    return out
+
+
+def single_song_guess(item, texts, n):
+    # Titel aus Dateiname, bestaetigt oder ersetzt durch passende Zeile im PDF-Text
+    fname = clean_stem(item["name"])
+    cands = [c for c in title_candidates(item.get("textpdf") or item["path"]) if plausible_title(c[0])]
+    comp, arr = guess_people("\n".join(texts[:2])) if texts else ("", "")
+    best, bsim = "", 0.0
+    for c in cands:
+        s = name_sim(c[0], fname) if fname else 0.0
+        if s > bsim:
+            best, bsim = c[0], s
+    first_page = min((c[3] for c in cands), default=0)
+    firsts = [c for c in cands if c[3] == first_page]
+    biggest = max(firsts, key=lambda c: c[1])[0] if firsts else ""
+    note = []
+    if best and bsim >= 0.75:
+        title, conf = best, 0.85
+    elif fname:
+        title, conf = fname, 0.55
+        alt = f"; groesste Schrift im PDF: \u00bb{biggest}\u00ab" if biggest and name_sim(biggest, fname) < 0.75 else ""
+        note.append("Titel aus Dateiname" + alt)
+    elif biggest:
+        title, conf = biggest, 0.4
+        note.append("Titel aus der groessten Schrift")
+    else:
+        title, conf = (first_title_line(texts[0]) if texts else ""), 0.2
+    song = new_song(title=title, pages=f"1-{n}" if n else "", composers=comp, artists=arr, conf=conf)
+    song["note"] = note
+    return song
+
+
 def heuristic(item, texts):
     n = len(texts)
     toc = parse_toc(item["ctx"].get("toc", ""))
@@ -273,7 +370,7 @@ def heuristic(item, texts):
     if multi_files:  # Seitenzahlen des gemeinsamen Verzeichnisses passen nur zu genau einer PDF
         toc = [(t, None) for t, _ in toc]
     off = int(item["ctx"].get("offset") or 0)
-    album = Path(item["name"]).stem
+    album = clean_stem(item["name"])
     songs = []
     with_pages = [t for t in toc if t[1] is not None]
     if len(with_pages) >= 2:
@@ -301,10 +398,7 @@ def heuristic(item, texts):
             if pi is None and not multi_files:
                 songs.append(new_song(title=t, conf=0.3))
     if not songs:
-        title = first_title_line(texts[0]) if texts else ""
-        comp, arr = guess_people(texts[0]) if texts else ("", "")
-        songs = [new_song(title=title or Path(item["name"]).stem, pages=f"1-{n}" if n else "",
-                          composers=comp, artists=arr, conf=0.4 if title else 0.2)]
+        songs = [single_song_guess(item, texts, n)]
     return songs
 
 
@@ -330,6 +424,7 @@ Antworte NUR mit JSON: {{"songs":[{{"title":"","pages":"1-3","composers":"Vornam
 Regeln: Namen als "Vorname Nachname", mehrere Werte mit |. Nichts erfinden, unbekannte Felder leer lassen.
 Seiten sind PDF-Seiten (1 = erste). Konfidenz 0-1. {hint}
 Dateiname: {item['name']}  Seitenzahl: {item['npages']}
+Hinweis: Bei einer PDF mit einem Stueck steckt im Dateinamen oft der Titel, bei mehreren Stuecken meist der Heftname (Feld albums).
 Zusatzinfos: {ctx.get('note', '')}
 Seitenverschiebung (Druckseite 1 = PDF-Seite {int(ctx.get('offset') or 0) + 1})
 Inhaltsverzeichnis:
@@ -405,6 +500,7 @@ def process(item):
             try:
                 run_ocr(item["path"], dst, SETTINGS)
                 texts = pdf_texts(dst)
+                item["textpdf"] = str(dst)
                 item["ocr"] = "OCR durchgefuehrt"
             except Exception as e:  # noqa: BLE001
                 item["ocr"] = f"OCR fehlgeschlagen: {str(e)[:150]}"
@@ -475,6 +571,60 @@ def validate_run():
     return errs
 
 
+def covers_all(it, s):
+    try:
+        ranges = parse_pages(s["pages"], it["npages"])
+    except ValueError:
+        return False
+    return {p for a, b in ranges for p in range(a, b + 1)} >= set(range(1, it["npages"] + 1))
+
+
+def output_mode(it):
+    # "meta": Metadaten in die PDF schreiben (genau ein Song, alle Seiten); sonst PDF + CSV
+    if SETTINGS.get("embed_single", True) and len(it["songs"]) == 1 and covers_all(it, it["songs"][0]):
+        return "meta"
+    return "csv"
+
+
+def write_pdf_meta(src, dst, s):
+    from pypdf import PdfWriter
+    from pypdf.generic import DecodedStreamObject, NameObject
+    from xml.sax.saxutils import escape
+    sep = SETTINGS.get("pdf_multi_sep", ", ")
+
+    def j(f):
+        return sep.join(split_vals(s.get(f)))
+
+    std = {"Title": s["title"].strip(), "Author": j("composers"), "Subject": j("genres"), "Keywords": j("keywords")}
+    custom = {"Artist": j("artists"), "Album": j("albums"), "Key": j("keys"), "Signature": j("signatures"),
+              "Custom": s.get("custom", ""), "Collection": j("collections"), "Setlist": j("setlists"),
+              "CustomGroup": j("customgroups"), "Tempo": j("tempos")}
+    w = PdfWriter(clone_from=str(src))
+    meta = {"/" + k: v for k, v in std.items()}  # Standardfelder immer setzen, damit Altwerte verschwinden
+    meta.update({"/" + k: v for k, v in custom.items() if v})
+    w.add_metadata(meta)
+    if SETTINGS.get("pdf_meta_xmp", True):
+        fields = "".join(f"<pdfx:{k}>{escape(v)}</pdfx:{k}>" for k, v in custom.items() if v)
+        title = escape(std["Title"])
+        packet = ('<?xpacket begin="\ufeff" id="W5M0MpCehiHzreSzNTczkc9d"?>'
+                  '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+                  '<rdf:Description rdf:about="" xmlns:pdfx="http://ns.adobe.com/pdfx/1.3/" '
+                  'xmlns:dc="http://purl.org/dc/elements/1.1/">'
+                  f'<dc:title><rdf:Alt><rdf:li xml:lang="x-default">{title}</rdf:li></rdf:Alt></dc:title>'
+                  f'{fields}</rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end="w"?>').encode("utf-8")
+        st = DecodedStreamObject()
+        st.set_data(packet)
+        st[NameObject("/Type")] = NameObject("/Metadata")
+        st[NameObject("/Subtype")] = NameObject("/XML")
+        w._root_object[NameObject("/Metadata")] = w._add_object(st)
+    with open(dst, "wb") as f:
+        w.write(f)
+    from pypdf import PdfReader
+    got = PdfReader(str(dst)).metadata or {}
+    if str(got.get("/Title", "")) != std["Title"]:
+        raise RuntimeError("Titel nach dem Schreiben nicht lesbar")
+
+
 def do_export():
     out = Path(SETTINGS["output_dir"])
     out.mkdir(parents=True, exist_ok=True)
@@ -495,6 +645,14 @@ def do_export():
     else:
         for it in items:
             stem = unique_stem(out, safe_name(Path(it["name"]).stem))
+            if output_mode(it) == "meta":
+                try:
+                    write_pdf_meta(it["path"], out / f"{stem}.pdf", it["songs"][0])
+                    written.append(f"{stem}.pdf (Metadaten eingebettet)")
+                    continue
+                except Exception as e:  # noqa: BLE001
+                    hint = " - Paket fehlt: pip install pypdf" if isinstance(e, ImportError) else ""
+                    written.append(f"Hinweis: Metadaten fuer {stem} NICHT geschrieben ({type(e).__name__}: {e}){hint}; stattdessen PDF + CSV")
             shutil.copy2(it["path"], out / f"{stem}.pdf")
             write_csv(out / f"{stem}.csv", [song_row(s) for s in it["songs"]])
             written += [f"{stem}.pdf", f"{stem}.csv"]
@@ -516,16 +674,17 @@ def index():
 
 
 def public_item(it):
-    return {k: v for k, v in it.items() if k not in ("path", "ctx")}
+    return {k: v for k, v in it.items() if k not in ("path", "ctx", "textpdf")}
 
 
 @app.get("/api/state")
 def state():
     with LOCK:
         return {**{k: STATE[k] for k in ("ver", "libver", "merge", "merge_name", "db", "done")},
-                "items": [public_item(i) for i in STATE["items"]],
+                "items": [{**public_item(i), "out": "csv" if STATE["merge"] else output_mode(i)} for i in STATE["items"]],
                 "settings": SETTINGS, "lib_msg": LIB["msg"], "lib_source": LIB["source"], "ctx": STATE["ctx"],
                 "tools": {"claude": bool(shutil.which(SETTINGS["claude_cmd"])),
+                          "pypdf": __import__("importlib.util").util.find_spec("pypdf") is not None,
                           "tesseract": bool(shutil.which("tesseract")) or any(os.path.exists(p) for p in (
                               r"C:\Program Files\Tesseract-OCR\tesseract.exe",
                               r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe")),
