@@ -50,7 +50,7 @@ Stand der Doku: nach Patch 7 (Dezember 2026). Das Zielbild mit Anforderungen und
 - Die Originale im Upload bleiben unverändert. Das Tool löscht oder archiviert nichts im Ausgabeordner.
 - Ein Nutzer, eine Sitzung. Der Lauf liegt im Arbeitsspeicher.
 
-**Nicht Teil des Tools:** Schreiben direkt in die MobileSheets-Datenbank, Bereinigung des Bestands („Werkzeug B“, später), Recherche in BlechWiki/IMSLP (geplant).
+**Nicht Teil des Tools:** Schreiben direkt in die MobileSheets-Datenbank, Bereinigung des Bestands („Werkzeug B“, später), Recherche in IMSLP (geplant).
 
 ---
 
@@ -89,6 +89,7 @@ mobile_sheets/
 └── ms_import/
     ├── app.py              Server, Verarbeitung, Export
     ├── dbread.py           Lesezugriff auf die Datenbankkopie
+    ├── blechwiki.py        Abfrage von BlechWiki (Besetzung, Heft-Nr., Komponisten)
     ├── profiles.json       Profile (Standardbelegungen)
     ├── requirements.txt
     ├── launcher.pyw        Start ohne Konsole: Server im Hintergrund, App-Fenster, Verknüpfungen
@@ -214,7 +215,7 @@ Interne Feldnamen sind identisch mit den CSV-Spalten. Alle Listenfelder sind Str
 Regeln:
 - **Namen** (Komponisten, Künstler) in der Form „Vorname Nachname“. „Nachname, Vorname“ wird beim Prüfen automatisch gedreht. Weicht die Schreibweise in der Datenbank ab, erscheint ein Hinweis, die Zielform bleibt.
 - **Künstler** enthält nur Arrangeure (Kapitel 12.5). Der Verlag wird ignoriert.
-- **Besetzung** (`custom`) stammt aus BlechWiki (geplant) oder von dir, zum Beispiel `2+3` oder `2+2|3+2`. Leer lassen, wenn unbekannt. In den PDF-Metadaten steht der Wert unverändert.
+- **Besetzung** (`custom`) stammt aus BlechWiki (Kapitel 12.9) oder von dir, zum Beispiel `2+3` oder `2+2|3+2`. Leer lassen, wenn unbekannt. In den PDF-Metadaten steht der Wert unverändert.
 - **PDF-Metadaten:** Mehrfachwerte kommagetrennt (einstellbar). Die Standardfelder `Title`, `Author`, `Subject`, `Keywords` werden immer geschrieben, auch leer, damit Altwerte (zum Beispiel ein Scanner-Autor) verschwinden. Die übrigen Felder nur, wenn sie Werte haben. Zusätzlich schreibt das Tool ein XMP-Paket mit `dc:title` und den Zusatzfeldern im Namensraum `pdfx` (`http://ns.adobe.com/pdfx/1.3/`).
 
 ---
@@ -242,6 +243,7 @@ Gespeichert in `ms_import/settings.json`, änderbar in der Oberfläche. Fehlende
 | `pdf_meta_xmp` | an | Zusätzlich XMP schreiben. |
 | `pdf_multi_sep` | `, ` | Trenner für Mehrfachwerte in PDF-Metadaten. |
 | `filename_underscores` | aus | Leerzeichen in Dateinamen durch `_` ersetzen. |
+| `use_blechwiki` | an | BlechWiki abfragen (Kapitel 12.9). Braucht Internet; ohne Verbindung läuft die Analyse ohne. |
 
 Hinweis zu `ocr_output`: `--force-ocr` rastert die Seiten neu. Größe und Bildqualität können sich gegenüber dem Original ändern.
 
@@ -282,6 +284,7 @@ FastAPI-Server (app.py, uvicorn, 127.0.0.1:8765)
    │     └── claude -p → Unterprozess (optional)
    ├── pypdf          → Schreiben der PDF-Metadaten
    ├── dbread.py      → SQLite-Kopie lesen (Listen, Titelindex)
+   ├── blechwiki.py   → BlechWiki abfragen (urllib, Zwischenspeicher work/blechwiki_cache.json)
    └── Ausgabeordner  → PDF, CSV
 ```
 
@@ -420,7 +423,7 @@ Alles unter `http://127.0.0.1:8765`. JSON, keine Authentifizierung (nur lokal).
 | 1 | Text oder OCR | Titel aus Schriftgröße und Dateiname, Komponist aus der Position, Inhaltsverzeichnis |
 | 2 | Datenbankkopie | Namensabgleich, Duplikatwarnung, Auswahllisten |
 | 3 | `claude -p` | Extraktion mit Konfidenz, Songerkennung |
-| 4 | Internet | BlechWiki, IMSLP (geplant, nicht umgesetzt) |
+| 4 | Internet | BlechWiki: Besetzung, Heft-Nr., fehlende Komponisten (12.9). IMSLP geplant. |
 
 Jede Stufe ist optional. Jeder Fehler einer höheren Stufe führt zur niedrigeren, nie zum Abbruch.
 
@@ -466,6 +469,22 @@ Basis ist der erste Song der ersten Datei. Für `composers, artists, setlists, c
 
 Hat der Nutzer den Song im Ergebnis-Block angepasst, liegt seine Fassung in `STATE["combined_edit"]` und ersetzt die Berechnung vollständig (nur `pages` wird weiter berechnet). `PUT /api/combined` bumpt absichtlich nicht (wie `PUT /api/item/{id}/songs`). „Zurücksetzen / neuer Lauf“ und `DELETE /api/combined` setzen den Wert auf `None`.
 
+### 12.9 BlechWiki (`blechwiki.py`, `enrich_blechwiki`)
+
+BlechWiki (www.blechwiki.de) hat keine offizielle Schnittstelle. Genutzt werden die Ajax-Suchen der Website (`/ajax/ajaxtitelsuche/`, `/ajax/ajaxbuchsuche/`, jeweils mit `/` am Ende) und die Detailseiten (`/titel/titel-details/?titel=…`, `/buecher/buecher-details/?buch=…`). Jeder Eintrag dort ist ein Satz in einem Heft: Heft, Nr., Vorzeichen, Besetzung, Komponisten.
+
+**Ablauf pro Song** (nach KI bzw. Heuristik, vor `check_song`):
+1. Heft bestimmen: Feld Alben des Songs, sonst der Hinweis aus den Zusatzinfos.
+2. **Über das Heft:** Buchsuche, Heft mit Ähnlichkeit ≥ 0,6 wählen, in dessen Inhaltsliste den Titel suchen (≥ 0,85). Findet auch Titel mit Umlaut.
+3. **Über den Titel:** Titelsuche, besten Titel wählen (≥ 0,85), Detailseite lesen. Mit Heftangabe bleiben nur die Sätze des am besten passenden Hefts.
+4. **Eindeutig** ist ein Satz, wenn nur einer übrig bleibt, oder nach Abgleich der Nachnamen mit den erkannten Komponisten. Sonst wird nichts eingetragen.
+
+**Was übernommen wird** (nie überschreibend): Besetzung in `custom`, wenn leer. Komponisten nur, wenn keine erkannt wurden (BlechWiki trennt Melodie und Satz nicht, „A // B“ wird zu beiden). Heft, Nr. und Vorzeichen stehen im Hinweis. Mehrdeutige Fälle ergeben einen Hinweis mit den möglichen Besetzungen. `item["how"]` zeigt „BlechWiki 3/5“ (Songs mit Treffer) oder „BlechWiki nicht erreichbar“.
+
+**Eigenheit von BlechWiki:** Jede Anfrage mit Umlaut oder ß endet mit Serverfehler 500, in jeder Kodierung. Gesucht wird deshalb mit der längsten umlautfreien Wortfolge (`search_term`), abgeglichen wird lokal. Detailseiten von Titeln oder Heften mit Umlaut in der Kennung sind nicht abrufbar; dann bleibt nur der jeweils andere Weg.
+
+**Netz:** Zeitlimit 8 s, Antworten 30 Tage im Zwischenspeicher `work/blechwiki_cache.json`. Nach einem Netzfehler wird 60 s lang nicht neu versucht. Fehler brechen die Analyse nie ab. Abschaltbar mit `use_blechwiki`.
+
 ---
 
 ## 13. Entscheidungen und Begründungen
@@ -485,9 +504,10 @@ Hat der Nutzer den Song im Ergebnis-Block angepasst, liegt seine Fassung in `STA
 | Arrangeure nur mit OCR-Beleg | Fehler traten wiederholt auf (Komponist als Arrangeur). Ein deterministischer Test ist verlässlicher als eine Prompt-Anweisung. |
 | Verlag wird ignoriert | MobileSheets hat dafür kein Feld. |
 | KI schlägt vor, Nutzer bestätigt, KI optional | Kontrolle bleibt beim Nutzer. Das Tool muss ohne Abo, Netz und Datenbank laufen. |
-| KI ohne Werkzeuge | Ausgaben bleiben reproduzierbar. Web-Recherche soll später kontrolliert vom Tool kommen (BlechWiki per Python), nicht frei von der KI. |
+| KI ohne Werkzeuge | Ausgaben bleiben reproduzierbar. Web-Recherche kommt kontrolliert vom Tool (BlechWiki per Python), nicht frei von der KI. |
+| BlechWiki-Abgleich fest im Code, nicht über die KI | Nachvollziehbar und ohne Abo nutzbar. Übernommen wird nur ein eindeutiger Satz; sonst ein Hinweis. Die Besetzung hängt vom konkreten Satz ab, ein Titel allein reicht nicht. |
 | Profile und „Für alle“ ergänzen nur | Verhindert den Verlust von Werten. |
-| `custom` = Besetzung, nur wenn vorhanden | Nicht raten. Der Wert soll später aus BlechWiki kommen. |
+| `custom` = Besetzung, nur wenn vorhanden | Nicht raten. Der Wert kommt aus BlechWiki, wenn der Satz eindeutig ist. |
 | Ein Modus pro Lauf | Einfachere Oberfläche. Ein weiterer Lauf ist jederzeit möglich. |
 | Lauf im Arbeitsspeicher | Einfachheit. Nutzer ist allein, Läufe sind kurz. |
 | Kein Frontend-Framework, eine HTML-Datei | Keine Build-Kette, einfache Weitergabe. |
@@ -538,7 +558,8 @@ Hat der Nutzer den Song im Ergebnis-Block angepasst, liegt seine Fassung in `STA
 - Vorschlagslisten sind auf 500 Werte begrenzt.
 - OCR-Fortschritt ist nicht messbar (Balken zeigen Aktivität, keinen Prozentwert).
 - Die Songerkennung „ein oder mehrere“ ist einfach: ein Inhaltsverzeichnis mit mindestens zwei Einträgen ergibt mehrere Songs, sonst einer.
-- Nicht umgesetzt: BlechWiki, IMSLP, Wikipedia, Websuche, Profil-Editor, Werkzeug B.
+- BlechWiki findet die Besetzung nur, wenn das Heft bekannt ist (Album oder Hinweis) oder der Titel nur einen Satz hat. Titel mit Umlaut gehen nur über das Heft (Serverfehler bei BlechWiki).
+- Nicht umgesetzt: IMSLP, Wikipedia, Websuche, Profil-Editor, Werkzeug B.
 
 **Am MobileSheets-Rechner zu prüfen**
 1. Werden Mehrfachwerte bei Sammlungen und Setlisten aus den PDF-Metadaten aufgeteilt oder als ein Name behandelt?
@@ -550,7 +571,7 @@ Hat der Nutzer den Song im Ergebnis-Block angepasst, liegt seine Fassung in `STA
 7. Wo muss der Ausgabeordner liegen, damit MobileSheets importierte PDFs findet (Speicherort)?
 
 **Ausblick (nach Priorität)**
-1. BlechWiki-Anbindung (Titel, Komponisten, Besetzung, Heftinhalte) als kontrollierte Python-Recherche, deren Ergebnis die KI nur auswertet. Danach IMSLP für Orchestermusik.
+1. BlechWiki ausbauen: Heftinhalt als Inhaltsverzeichnis für PDFs mit mehreren Stücken. Danach IMSLP für Orchestermusik.
 2. Messung der Trefferquote an einem Testsatz (Ziel: etwa 85 % der Felder Titel und Komponist ohne Korrektur).
 3. Profil-Editor und Speichern des Laufs.
 4. Werkzeug B zur Bereinigung des Bestands (Namensform, Dubletten).
@@ -568,5 +589,7 @@ Hat der Nutzer den Song im Ergebnis-Block angepasst, liegt seine Fassung in `STA
 | Patch 5 | Letzte Datenbank merken, Profile „DHBW“ und „Bläserkreis“, Feld Typen (`sourcetypes`), OCR-Version als Ausgabe, Komponist aus der Position unter dem Titel. |
 | Patch 6 | „Für alle“ nach unten, Modus „Ein Song aus PDFs“ (heute „Ein Song aus mehreren PDFs“), Arrangeur-Prüfung gegen den OCR-Text. |
 | Patch 7 | Dateiname aus dem ersten Song, Ergebnis-Zeile, Lauf-Einstellungen oberhalb von Start, diese Dokumentation. |
+| Dezember 2026 | BlechWiki-Anbindung (`blechwiki.py`): Besetzung, Heft-Nr., fehlende Komponisten. Einstellung `use_blechwiki`. Unterprozesse ohne Konsolenfenster. |
+| Dezember 2026 | Korrekturen aus der Code-Analyse (Upload-Reihenfolge, Konfidenz, KI ohne Werkzeuge, Sperren, `lifespan`, Grundtests). |
 | Dezember 2026 | Start ohne Konsole als App-Fenster (`launcher.pyw`), Verknüpfungen, Programmsymbol, `/api/ping`. |
 | Dezember 2026 | Modus umbenannt in „Ein Song aus mehreren PDFs“, Ergebnis-Tabelle des Modus editierbar (`PUT`/`DELETE /api/combined`). |

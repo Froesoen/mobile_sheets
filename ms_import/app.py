@@ -11,6 +11,7 @@ except ImportError:  # aeltere PyMuPDF-Versionen
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 
+import blechwiki
 import dbread
 
 BASE = Path(__file__).parent
@@ -18,6 +19,7 @@ WORK = BASE / "work"
 UPLOADS, OCRDIR, DBDIR = WORK / "uploads", WORK / "ocr", WORK / "db"
 for d in (UPLOADS, OCRDIR, DBDIR):
     d.mkdir(parents=True, exist_ok=True)
+blechwiki.set_cache_file(WORK / "blechwiki_cache.json")
 
 LIST_FIELDS = ["composers", "artists", "albums", "genres", "keys", "signatures", "custom",
                "tempos", "setlists", "collections", "customgroups", "sourcetypes", "keywords"]
@@ -30,7 +32,7 @@ DEFAULTS = {
     "use_ai": True, "claude_cmd": "claude", "ai_timeout": 300, "csv_delimiter": ";",
     "filename_underscores": False,
     "embed_single": True, "pdf_meta_xmp": True, "pdf_multi_sep": ", ",
-    "ocr_output": True, "last_db": "",
+    "ocr_output": True, "last_db": "", "use_blechwiki": True,
 }
 
 # Unterprozesse ohne Konsolenfenster. Ohne das oeffnet unter pythonw (launcher.pyw) jeder
@@ -591,6 +593,48 @@ def collapse_single(songs, item, n):
     return [s]
 
 
+def enrich_blechwiki(item, songs):
+    """Ergaenzt Besetzung (und fehlende Komponisten) aus BlechWiki. Ueberschreibt nichts.
+
+    Heft fuer den Abgleich: Feld Alben des Songs, sonst der Hinweis aus den Zusatzinfos.
+    Liefert eine Kurzinfo fuer item["how"] oder "" (abgeschaltet).
+    """
+    if not SETTINGS.get("use_blechwiki", True):
+        return ""
+    found = 0
+    for s in songs:
+        books = split_vals(s.get("albums")) or [item["ctx"].get("note", "").strip()]
+        try:
+            r = blechwiki.lookup(s["title"], books[0], split_vals(s.get("composers")))
+        except blechwiki.Offline:
+            return "BlechWiki nicht erreichbar"
+        except Exception as e:  # noqa: BLE001
+            return f"BlechWiki-Fehler: {str(e)[:80]}"
+        note, m = s.setdefault("note", []), r["match"]
+        if m:
+            found += 1
+            info = f"BlechWiki: {m['book']}, Nr. {m['nr']}"
+            if m["scoring"]:
+                info += f", Besetzung {m['scoring']}"
+                if not s.get("custom"):
+                    s["custom"] = m["scoring"]
+            if m["key"]:
+                info += f", Vorzeichen {m['key']}"
+            if m["composers"] and not s.get("composers"):
+                s["composers"] = join_vals(m["composers"])
+                info += ", Komponisten übernommen"
+            note.append(info)
+        elif r["candidates"]:
+            sc = sorted({c["scoring"] for c in r["candidates"] if c["scoring"]})
+            txt = f"BlechWiki: {len(r['candidates'])} Sätze, nicht eindeutig (Heft als Album oder Hinweis angeben)"
+            if sc:
+                txt += "; Besetzungen: " + ", ".join(sc[:6]) + (" …" if len(sc) > 6 else "")
+            note.append(txt)
+        elif r["note"]:
+            note.append("BlechWiki: " + r["note"])
+    return f"BlechWiki {found}/{len(songs)}"
+
+
 def analyze(item):
     texts = TEXTS.get(item["id"], [])
     n = item["npages"]
@@ -609,6 +653,9 @@ def analyze(item):
         filter_arrangers(s, texts)
     if mode == "single" and len(songs) > 1:
         songs = collapse_single(songs, item, n)
+    bw = enrich_blechwiki(item, songs)
+    if bw:
+        how += " · " + bw
     for s in songs:
         if not s["pages"] and len(songs) == 1:
             s["pages"] = f"1-{n}"
