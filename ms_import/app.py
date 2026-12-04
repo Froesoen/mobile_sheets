@@ -1,6 +1,7 @@
 """ms_import - Werkzeug A: Import neuer Noten fuer MobileSheets (PDF + CSV)."""
-import csv, difflib, json, os, re, shutil, subprocess, sys, threading, uuid
+import copy, csv, difflib, json, os, re, shutil, subprocess, sys, threading, uuid
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 try:
@@ -151,7 +152,11 @@ def check_song(song, fname=""):
             if hit and hit != n:
                 warn.append(f"{f}: in DB als \u00bb{hit}\u00ab")
             elif not hit and LIB["keymap"][f]:
-                sim = dbread.similar(k, LIB["keymap"][f])
+                # Zwischenspeicher pro Bibliothek: /api/state ruft check_song alle 1,5 s auf (Modus onesong)
+                cache = LIB.setdefault("_sim", {})
+                if (f, k) not in cache:
+                    cache[(f, k)] = dbread.similar(k, LIB["keymap"][f])
+                sim = cache[(f, k)]
                 if sim:
                     warn.append(f"{f}: \u00e4hnlich in DB \u00bb{sim}\u00ab")
     song["dup"] = False
@@ -505,7 +510,10 @@ Inhaltsverzeichnis:
 Bereits in der Datenbank vorhandene Komponisten (Schreibweise beachten): {known}
 OCR-Text:
 {pages}"""
-    r = subprocess.run([cmd, "-p", "--output-format", "json"], input=prompt, capture_output=True,
+    # Ohne Werkzeuge (--tools ""), ohne MCP-Server (--strict-mcp-config ohne --mcp-config),
+    # ohne gespeicherte Sitzung: die KI wertet nur den uebergebenen Text aus.
+    args = [cmd, "-p", "--output-format", "json", "--tools", "", "--strict-mcp-config", "--no-session-persistence"]
+    r = subprocess.run(args, input=prompt, capture_output=True,
                        text=True, encoding="utf-8", errors="replace", timeout=int(SETTINGS["ai_timeout"]))
     if r.returncode != 0:
         raise RuntimeError(r.stderr.strip()[-300:])
@@ -517,8 +525,11 @@ OCR-Text:
     data = extract_json(body if isinstance(body, str) else json.dumps(body))
     out = []
     for s in data.get("songs", []):
-        song = new_song(title=str(s.get("title", "")).strip(), pages=str(s.get("pages", "")).strip(),
-                        conf=float(s.get("confidence", 0.5) or 0.5))
+        try:  # 0 ist eine gueltige Konfidenz und darf nicht zu 0.5 werden
+            conf = min(1.0, max(0.0, float(s.get("confidence"))))
+        except (TypeError, ValueError):
+            conf = 0.5
+        song = new_song(title=str(s.get("title", "")).strip(), pages=str(s.get("pages", "")).strip(), conf=conf)
         for f in LIST_FIELDS:
             if f in s and s[f]:
                 song[f] = "|".join(map(str, s[f])) if isinstance(s[f], list) else str(s[f])
@@ -815,12 +826,13 @@ def do_export():
 
 
 # ------------------------------------------------------------------------ API
-app = FastAPI(title="ms_import")
-
-
-@app.on_event("startup")
-def _startup():
+@asynccontextmanager
+async def lifespan(_app):
     startup_db()
+    yield
+
+
+app = FastAPI(title="ms_import", lifespan=lifespan)
 
 
 @app.get("/")
@@ -834,8 +846,9 @@ def public_item(it):
 
 @app.get("/api/state")
 def state():
+    # deepcopy unter der Sperre: FastAPI serialisiert erst nach dem return, also ausserhalb von LOCK
     with LOCK:
-        return {**{k: STATE[k] for k in ("ver", "libver", "merge", "merge_name", "mode", "db", "done")},
+        return copy.deepcopy({**{k: STATE[k] for k in ("ver", "libver", "merge", "merge_name", "mode", "db", "done")},
                 "items": [{**public_item(i), "out": "csv" if STATE["merge"] else output_mode(i)} for i in STATE["items"]],
                 "settings": SETTINGS, "lib_msg": LIB["msg"], "lib_source": LIB["source"], "ctx": STATE["ctx"],
                 "combined": combined_song() if STATE.get("mode") == "onesong" and STATE["items"] else None,
@@ -845,20 +858,22 @@ def state():
                               r"C:\Program Files\Tesseract-OCR\tesseract.exe",
                               r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe")),
                           "ghostscript": bool(shutil.which("gswin64c") or shutil.which("gs"))},
-                "profiles": load_json(BASE / "profiles.json", {}), "fields": LIST_FIELDS}
+                "profiles": load_json(BASE / "profiles.json", {}), "fields": LIST_FIELDS})
 
 
 @app.get("/api/combined")
 def combined():
-    return combined_song() if STATE["items"] else None
+    with LOCK:
+        return copy.deepcopy(combined_song()) if STATE["items"] else None
 
 
 @app.put("/api/combined")
 def put_combined(body: dict):
     # Speichert die Anpassung des zusammengefassten Songs. Kein bump(), damit laufende Eingaben bleiben.
     s = body.get("song") or {}
-    STATE["combined_edit"] = {k: str(s.get(k) or "") for k in COMBINED_KEYS}
-    c = combined_song()
+    with LOCK:
+        STATE["combined_edit"] = {k: str(s.get(k) or "") for k in COMBINED_KEYS}
+        c = combined_song()
     return {"warn": c["warn"], "dup": c["dup"], "title": c["title"]}
 
 
@@ -902,6 +917,9 @@ def db_select(body: dict):
 
 @app.post("/api/upload")
 async def upload(files: list[UploadFile] = File(...)):
+    # Erst alle Eintraege anlegen, dann verarbeiten: heuristic() prueft len(STATE["items"]),
+    # um zu erkennen, ob mehrere PDFs im Lauf sind.
+    new = []
     for f in files:
         if not f.filename.lower().endswith(".pdf"):
             continue
@@ -915,10 +933,12 @@ async def upload(files: list[UploadFile] = File(...)):
             dst.unlink(missing_ok=True)
             continue
         it = {"id": iid, "name": f.filename, "path": str(dst), "npages": n, "status": "wartet", "msg": "",
-              "ocr": "", "how": "", "detected": "", "mode": "auto",
+              "ocr": "", "how": "", "detected": "", "mode": "auto", "textpdf": "",
               "ctx": STATE["ctx"], "songs": []}
-        with LOCK:
-            STATE["items"].append(it)
+        new.append(it)
+    with LOCK:
+        STATE["items"].extend(new)
+    for it in new:
         POOL.submit(process, it)
     bump()
     return {"ok": True}
@@ -932,7 +952,8 @@ def put_songs(iid: str, body: dict):
         ns = new_song()
         ns.update({k: s.get(k, ns[k]) for k in ns if k not in ("warn", "dup")})
         songs.append(check_song(ns, it["name"] if len(body["songs"]) == 1 else ""))
-    it["songs"] = songs
+    with LOCK:
+        it["songs"] = songs
     return {"songs": [{"warn": s["warn"], "dup": s["dup"]} for s in songs]}
 
 
@@ -995,7 +1016,8 @@ def pick(body: dict):
 @app.delete("/api/item/{iid}")
 def del_item(iid: str):
     it = find_item(iid)
-    STATE["items"].remove(it)
+    with LOCK:
+        STATE["items"].remove(it)
     Path(it["path"]).unlink(missing_ok=True)
     (OCRDIR / f"{iid}.pdf").unlink(missing_ok=True)
     TEXTS.pop(iid, None)
@@ -1005,11 +1027,12 @@ def del_item(iid: str):
 
 @app.post("/api/move")
 def move(body: dict):
-    items = STATE["items"]
-    i = next((k for k, it in enumerate(items) if it["id"] == body["id"]), None)
-    j = i + (-1 if body["dir"] == "up" else 1) if i is not None else None
-    if i is not None and 0 <= j < len(items):
-        items[i], items[j] = items[j], items[i]
+    with LOCK:
+        items = STATE["items"]
+        i = next((k for k, it in enumerate(items) if it["id"] == body["id"]), None)
+        j = i + (-1 if body["dir"] == "up" else 1) if i is not None else None
+        if i is not None and 0 <= j < len(items):
+            items[i], items[j] = items[j], items[i]
     bump()
     return {"ok": True}
 
@@ -1028,10 +1051,11 @@ def apply_all(body: dict):
     field, values = body["field"], split_vals(body.get("value", "")) if isinstance(body.get("value"), str) else body["value"]
     if field not in LIST_FIELDS:
         raise HTTPException(400, "Unbekanntes Feld")
-    for it in STATE["items"]:
-        for s in it["songs"]:
-            s[field] = join_vals(split_vals(s[field]) + values)
-            check_song(s, "")
+    with LOCK:
+        for it in STATE["items"]:
+            for s in it["songs"]:
+                s[field] = join_vals(split_vals(s[field]) + values)
+                check_song(s, "")
     bump()
     return {"ok": True}
 
@@ -1041,13 +1065,14 @@ def apply_profile(body: dict):
     prof = load_json(BASE / "profiles.json", {}).get(body["name"])
     if not prof:
         raise HTTPException(404, "Profil nicht gefunden")
-    for it in STATE["items"]:
-        for s in it["songs"]:
-            for f, vals in prof.items():
-                if f in LIST_FIELDS:
-                    vals = vals if isinstance(vals, list) else [vals]
-                    s[f] = join_vals(split_vals(s[f]) + [str(v) for v in vals])
-            check_song(s, "")
+    with LOCK:
+        for it in STATE["items"]:
+            for s in it["songs"]:
+                for f, vals in prof.items():
+                    if f in LIST_FIELDS:
+                        vals = vals if isinstance(vals, list) else [vals]
+                        s[f] = join_vals(split_vals(s[f]) + [str(v) for v in vals])
+                check_song(s, "")
     bump()
     return {"ok": True}
 
@@ -1070,10 +1095,12 @@ def run_start():
 
 @app.post("/api/run/reset")
 def run_reset():
-    for it in STATE["items"]:
+    with LOCK:
+        old = list(STATE["items"])
+        STATE["items"].clear()
+    for it in old:
         Path(it["path"]).unlink(missing_ok=True)
         (OCRDIR / f"{it['id']}.pdf").unlink(missing_ok=True)
-    STATE["items"].clear()
     STATE["done"] = []
     STATE["merge"], STATE["merge_name"] = False, ""
     STATE["ctx"].update({"note": "", "toc": "", "offset": 0})
