@@ -151,7 +151,11 @@ def check_song(song, fname=""):
             if hit and hit != n:
                 warn.append(f"{f}: in DB als \u00bb{hit}\u00ab")
             elif not hit and LIB["keymap"][f]:
-                sim = dbread.similar(k, LIB["keymap"][f])
+                # Zwischenspeicher pro Bibliothek: /api/state ruft check_song alle 1,5 s auf (Modus onesong)
+                cache = LIB.setdefault("_sim", {})
+                if (f, k) not in cache:
+                    cache[(f, k)] = dbread.similar(k, LIB["keymap"][f])
+                sim = cache[(f, k)]
                 if sim:
                     warn.append(f"{f}: \u00e4hnlich in DB \u00bb{sim}\u00ab")
     song["dup"] = False
