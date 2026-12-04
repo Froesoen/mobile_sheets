@@ -2,6 +2,6 @@
 
 Lokales Werkzeug, das neue Noten-PDFs für MobileSheets (Windows) aufbereitet: OCR, Metadaten-Vorschläge mit oder ohne KI, Prüfung im Browser, Ausgabe als PDF mit Metadaten oder als PDF + CSV.
 
-- Start: `ms_import/start.bat`, danach http://localhost:8765
+- Start: Verknüpfung „MobileSheets-Import“ (einmalig anlegen mit `pythonw ms_import\launcher.pyw --verknuepfung`) oder `ms_import/start.bat`
 - Dokumentation für Nutzer und Entwickler: [`ms_import/README.md`](ms_import/README.md)
 - Zielbild, Anforderungen und offene Fragen: [`docs/ZIELBILD.md`](docs/ZIELBILD.md)

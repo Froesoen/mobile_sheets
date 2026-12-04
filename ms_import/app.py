@@ -840,6 +840,17 @@ def index():
     return FileResponse(BASE / "static" / "index.html")
 
 
+@app.get("/favicon.ico")
+def favicon():
+    return FileResponse(BASE / "static" / "icon.png", media_type="image/png")
+
+
+@app.get("/api/ping")
+def ping():
+    # Erkennungszeichen fuer launcher.pyw (laeuft auf dem Port wirklich ms_import?)
+    return {"app": "ms_import"}
+
+
 def public_item(it):
     return {k: v for k, v in it.items() if k not in ("path", "ctx", "textpdf")}
 
