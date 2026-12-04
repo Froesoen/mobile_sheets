@@ -440,7 +440,7 @@ Arrangeure werden nur übernommen, wenn sie im OCR-Text direkt hinter oder unter
 
 ### 12.6 KI-Aufruf (`ai_extract`)
 
-- Aufruf: `claude -p --output-format json`, der Prompt geht über die Standardeingabe. Das Tool wertet das Feld `result` aus und sucht darin das erste bis letzte `{ … }`.
+- Aufruf: `claude -p --output-format json --tools "" --strict-mcp-config --no-session-persistence`, der Prompt geht über die Standardeingabe. Die Optionen schalten alle eingebauten Werkzeuge und MCP-Server ab und verhindern, dass Sitzungen gespeichert werden. Das Tool wertet das Feld `result` aus und sucht darin das erste bis letzte `{ … }`.
 - Der Prompt enthält: Antwortformat (JSON mit `songs`), Regeln (Namen „Vorname Nachname“, nichts erfinden, Arrangeur-Regel), Dateiname mit Hinweis (Titel bei einem Stück, Heftname bei mehreren), Zusatzinfos, Inhaltsverzeichnis, Seitenverschiebung, die 300 häufigsten Komponisten der Datenbank und den OCR-Text (je Seite 1500 Zeichen, insgesamt höchstens 60.000).
 - Die KI hat keine Werkzeuge (keine Websuche) und schreibt nichts. Jeder Fehler wird in `item["how"]` sichtbar und führt zur Heuristik.
 

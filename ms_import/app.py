@@ -505,7 +505,10 @@ Inhaltsverzeichnis:
 Bereits in der Datenbank vorhandene Komponisten (Schreibweise beachten): {known}
 OCR-Text:
 {pages}"""
-    r = subprocess.run([cmd, "-p", "--output-format", "json"], input=prompt, capture_output=True,
+    # Ohne Werkzeuge (--tools ""), ohne MCP-Server (--strict-mcp-config ohne --mcp-config),
+    # ohne gespeicherte Sitzung: die KI wertet nur den uebergebenen Text aus.
+    args = [cmd, "-p", "--output-format", "json", "--tools", "", "--strict-mcp-config", "--no-session-persistence"]
+    r = subprocess.run(args, input=prompt, capture_output=True,
                        text=True, encoding="utf-8", errors="replace", timeout=int(SETTINGS["ai_timeout"]))
     if r.returncode != 0:
         raise RuntimeError(r.stderr.strip()[-300:])
