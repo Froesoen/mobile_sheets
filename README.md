@@ -1,5 +1,7 @@
-# ms_import
+# MobileSheets-Import
 
-Ordnerstruktur: app.py, dbread.py, profiles.json, requirements.txt, start.bat, static/index.html.
-Start: start.bat. Danach http://localhost:8765. Voraussetzungen: Tesseract (deu), Ghostscript, optional claude im Pfad.
-settings.json entsteht beim ersten Speichern der Einstellungen. Der Ordner work/ wird automatisch angelegt.
+Lokales Werkzeug, das neue Noten-PDFs für MobileSheets (Windows) aufbereitet: OCR, Metadaten-Vorschläge mit oder ohne KI, Prüfung im Browser, Ausgabe als PDF mit Metadaten oder als PDF + CSV.
+
+- Start: `ms_import/start.bat`, danach http://localhost:8765
+- Dokumentation für Nutzer und Entwickler: [`ms_import/README.md`](ms_import/README.md)
+- Zielbild, Anforderungen und offene Fragen: [`docs/ZIELBILD.md`](docs/ZIELBILD.md)

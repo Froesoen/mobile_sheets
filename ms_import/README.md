@@ -4,7 +4,7 @@ Lokales Werkzeug („Werkzeug A“), das neue Noten-PDFs für **MobileSheets (Wi
 
 Dieses Dokument hat zwei Zielgruppen:
 - **Nutzer:** Kapitel 1 bis 8 (Installation, Bedienung, Ausgabe, Fehlersuche).
-- **Entwickler und KI-Agenten:** Kapitel 9 bis 14 (Architektur, Datenmodell, API, Entscheidungen mit Begründung, Regeln für Änderungen, Grenzen, Historie).
+- **Entwickler und KI-Agenten:** Kapitel 9 bis 16 (Architektur, Datenmodell, API, Erkennungslogik, Entscheidungen mit Begründung, Regeln für Änderungen, Grenzen, Historie).
 
 Stand der Doku: nach Patch 7 (Dezember 2026). Das Zielbild mit Anforderungen und offenen Fragen steht in `docs/ZIELBILD.md`.
 
@@ -86,8 +86,7 @@ Die Python-Pakete stehen in `ms_import/requirements.txt`: `fastapi`, `uvicorn`, 
 mobile_sheets/
 ├── README.md               diese Datei
 ├── docs/
-│   ├── ZIELBILD.md         Anforderungen, Entscheidungen, offene Fragen
-│   └── ZIELBILD_v1.md      Urfassung
+│   └── ZIELBILD.md         Anforderungen, Entscheidungen, offene Fragen
 └── ms_import/
     ├── app.py              Server, Verarbeitung, Export
     ├── dbread.py           Lesezugriff auf die Datenbankkopie
@@ -334,7 +333,7 @@ LOCK, POOL # RLock, ThreadPoolExecutor(max_workers=2)
 | `mode` | str | `auto`, `single`, `multi` |
 | `ctx` | dict | **dieselbe Instanz wie `STATE["ctx"]`** (siehe 14) |
 | `songs` | list | Songs (10.3) |
-| `textpdf` | str | Pfad der OCR-Version, falls OCR lief (nicht an die Oberfläche gesendet) |
+| `textpdf` | str | Pfad der OCR-Version, leer ohne OCR (nicht an die Oberfläche gesendet) |
 | `out` | str | wird nur in `/api/state` ergänzt: `meta` oder `csv` |
 
 ### 10.3 Song
@@ -500,6 +499,7 @@ Hat der Nutzer den Song im Ergebnis-Block angepasst, liegt seine Fassung in `STA
 - `item["ctx"]` ist **dasselbe Objekt** wie `STATE["ctx"]`. Nur mit `update()` ändern, nie neu zuweisen, sonst verlieren die Einträge die Verbindung.
 - Listenfelder sind Strings mit `|`. Zugriff über `split_vals` und `join_vals`, nicht über `split("|")`.
 - `STATE["merge"]` bleibt als Bool erhalten und ist `True` bei `merge` und `onesong`. Neue Prüfungen auf den Modus verwenden `STATE["mode"]`.
+- Änderungen an `STATE["items"]` und an Songs laufen unter `LOCK`. `/api/state` gibt eine `deepcopy` zurück, die unter der Sperre entsteht, weil FastAPI erst nach dem `return` serialisiert. Neue Item-Schlüssel beim Upload anlegen, nicht erst während der Verarbeitung.
 - Änderungen mit sichtbarer Wirkung rufen `bump()` auf. `PUT /api/item/{id}/songs` bumpt absichtlich nicht, sonst überschreibt die Oberfläche laufende Eingaben.
 - Neue Songfelder müssen an vier Stellen ergänzt werden: `LIST_FIELDS`, `CSV_COLUMNS`, `write_pdf_meta` und in `static/index.html` die Listen `F` und `L`. Für Auswahllisten außerdem `dbread.TABLES`.
 - `new_song` definiert die Grundfelder. `put_songs` übernimmt nur Schlüssel, die dort vorkommen. Ein neues Songfeld ohne Eintrag in `new_song` geht beim Bearbeiten verloren.
