@@ -33,6 +33,18 @@ DEFAULTS = {
     "ocr_output": True, "last_db": "",
 }
 
+# Unterprozesse ohne Konsolenfenster. Ohne das oeffnet unter pythonw (launcher.pyw) jeder
+# Konsolenprozess ein eigenes Fenster, bei OCR viele (Tesseract, Ghostscript pro Seite).
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+def console_python():
+    # python.exe neben pythonw.exe: dessen Kindprozesse erben die versteckte Konsole
+    exe = Path(sys.executable)
+    cand = exe.with_name("python.exe")
+    return str(cand if cand.exists() else exe)
+
+
 LOCK = threading.RLock()
 POOL = ThreadPoolExecutor(max_workers=2)
 TEXTS = {}  # item-id -> Liste Seitentexte
@@ -209,12 +221,13 @@ def pdf_texts(path):
 
 
 def run_ocr(src, dst, cfg):
-    cmd = [sys.executable, "-m", "ocrmypdf", "-l", cfg["ocr_lang"],
+    cmd = [console_python(), "-m", "ocrmypdf", "-l", cfg["ocr_lang"],
            "--tesseract-pagesegmode", str(cfg["ocr_psm"]), "--force-ocr"]
     if cfg["ocr_pages"]:
         cmd += ["--pages", cfg["ocr_pages"]]
     cmd += [str(src), str(dst)]
-    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                       creationflags=NO_WINDOW)
     if r.returncode != 0:
         raise RuntimeError((r.stderr or r.stdout).strip()[-400:])
 
@@ -513,7 +526,7 @@ OCR-Text:
     # Ohne Werkzeuge (--tools ""), ohne MCP-Server (--strict-mcp-config ohne --mcp-config),
     # ohne gespeicherte Sitzung: die KI wertet nur den uebergebenen Text aus.
     args = [cmd, "-p", "--output-format", "json", "--tools", "", "--strict-mcp-config", "--no-session-persistence"]
-    r = subprocess.run(args, input=prompt, capture_output=True,
+    r = subprocess.run(args, input=prompt, capture_output=True, creationflags=NO_WINDOW,
                        text=True, encoding="utf-8", errors="replace", timeout=int(SETTINGS["ai_timeout"]))
     if r.returncode != 0:
         raise RuntimeError(r.stderr.strip()[-300:])
@@ -1019,6 +1032,7 @@ def pick(body: dict):
             "r.attributes('-topmost', True)\n"
             "print(filedialog." + fn + "(initialdir=" + repr(start) + " or None))")
     r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, encoding="utf-8",
+                       creationflags=NO_WINDOW,
                        errors="replace", env={**os.environ, "PYTHONIOENCODING": "utf-8"})
     path = r.stdout.strip()
     return {"path": os.path.normpath(path) if path else "", "err": r.stderr.strip()[-200:] if r.returncode else ""}

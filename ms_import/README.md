@@ -516,6 +516,7 @@ Hat der Nutzer den Song im Ergebnis-Block angepasst, liegt seine Fassung in `STA
 - Neue Songfelder müssen an vier Stellen ergänzt werden: `LIST_FIELDS`, `CSV_COLUMNS`, `write_pdf_meta` und in `static/index.html` die Listen `F` und `L`. Für Auswahllisten außerdem `dbread.TABLES`.
 - `new_song` definiert die Grundfelder. `put_songs` übernimmt nur Schlüssel, die dort vorkommen. Ein neues Songfeld ohne Eintrag in `new_song` geht beim Bearbeiten verloren.
 - OCR und KI laufen in Unterprozessen. Deren Ausgaben sind Windows-Codepages: immer `encoding="utf-8", errors="replace"` setzen.
+- Jeder Unterprozess braucht `creationflags=NO_WINDOW`. Python-Module als Unterprozess mit `console_python()` starten, nicht mit `sys.executable` (unter `launcher.pyw` ist das `pythonw.exe`, dessen Kindprozesse wie Tesseract und Ghostscript sonst je ein eigenes Konsolenfenster öffnen).
 - Pfade sind Windows-Pfade. `pathlib` verwenden, keine festen Laufwerksbuchstaben außer als Zusatzprüfung (Tesseract).
 - Sichtbare Texte sind Deutsch. Der Python-Code nutzt in Meldungen teils `\u`-Escapes. Dateien sind UTF-8.
 
