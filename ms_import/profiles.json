@@ -1,16 +1,21 @@
 {
   "Bläserkreis": {
     "collections": [
-      "Posaunenchor",
       "Bläserkreis"
     ],
-    "genres": [
-      "Stück"
+    "customgroups": [
+      "Blech"
     ]
   },
-  "Sinfonieorchester": {
+  "DHBW": {
     "collections": [
       "Sinfonieorchester"
+    ],
+    "customgroups": [
+      "DHBW"
+    ],
+    "sourcetypes": [
+      "Einzelstimme"
     ]
   }
 }

@@ -1,5 +1,553 @@
-# ms_import
+# MobileSheets-Import
 
-Ordnerstruktur: app.py, dbread.py, profiles.json, requirements.txt, start.bat, static/index.html.
-Start: start.bat. Danach http://localhost:8765. Voraussetzungen: Tesseract (deu), Ghostscript, optional claude im Pfad.
-settings.json entsteht beim ersten Speichern der Einstellungen. Der Ordner work/ wird automatisch angelegt.
+Lokales Werkzeug („Werkzeug A“), das neue Noten-PDFs für **MobileSheets (Windows)** aufbereitet: OCR, Metadaten-Vorschläge mit oder ohne KI, Prüfung in einer Browseroberfläche und Ausgabe als PDF mit eingebetteten Metadaten oder als PDF + CSV. Der eigentliche Import in MobileSheets bleibt ein manueller Schritt.
+
+Dieses Dokument hat zwei Zielgruppen:
+- **Nutzer:** Kapitel 1 bis 8 (Installation, Bedienung, Ausgabe, Fehlersuche).
+- **Entwickler und KI-Agenten:** Kapitel 9 bis 14 (Architektur, Datenmodell, API, Entscheidungen mit Begründung, Regeln für Änderungen, Grenzen, Historie).
+
+Stand der Doku: nach Patch 7 (Dezember 2026). Das Zielbild mit Anforderungen und offenen Fragen steht in `docs/ZIELBILD.md`.
+
+---
+
+## Inhalt
+
+1. Überblick
+2. Installation und Start
+3. Bedienung
+4. Modi eines Laufs
+5. Ausgabe und Import in MobileSheets
+6. Feldreferenz
+7. Einstellungen
+8. Fehlersuche
+9. Architektur
+10. Datenmodell
+11. HTTP-API
+12. Erkennungslogik im Detail
+13. Entscheidungen und Begründungen
+14. Regeln für Änderungen (für KI-Agenten)
+15. Grenzen, offene Tests, Ausblick
+16. Änderungshistorie
+
+---
+
+## 1. Überblick
+
+**Problem:** PDFs in MobileSheets zu importieren heißt, Titel, Komponist, Setlisten usw. von Hand einzutragen. Der CSV-Import hilft, erwartet aber pro PDF eine CSV mit passendem Namen.
+
+**Lösung:** Eine lokale Web-App (Python, FastAPI), die
+1. PDFs per Drag&Drop entgegennimmt,
+2. bei Bedarf OCR ausführt (OCRmyPDF und Tesseract),
+3. Metadaten vorschlägt (`claude -p` als KI, sonst Heuristik),
+4. diese mit der MobileSheets-Datenbank abgleicht (Namensschreibweise, Duplikate, Auswahllisten),
+5. dich prüfen und korrigieren lässt,
+6. PDFs (mit Metadaten) und gegebenenfalls CSVs in einen Ausgabeordner schreibt.
+
+**Leitplanken:**
+- Läuft vollständig lokal unter Windows, Bedienung im Browser.
+- Läuft auch ohne KI, ohne Internet und ohne Datenbank (Rückfallstufen, Kapitel 12.1).
+- Die MobileSheets-Datenbank wird nur als **Kopie** und nur **lesend** geöffnet.
+- Die Originale im Upload bleiben unverändert. Das Tool löscht oder archiviert nichts im Ausgabeordner.
+- Ein Nutzer, eine Sitzung. Der Lauf liegt im Arbeitsspeicher.
+
+**Nicht Teil des Tools:** Schreiben direkt in die MobileSheets-Datenbank, Bereinigung des Bestands („Werkzeug B“, später), Recherche in BlechWiki/IMSLP (geplant).
+
+---
+
+## 2. Installation und Start
+
+### Voraussetzungen
+
+| Komponente | Zweck | Hinweis |
+|---|---|---|
+| Python 3 | Laufzeit | |
+| Tesseract mit Sprache `deu` | OCR | Windows-Installer der UB Mannheim. Für Latein, Französisch, Spanisch die passenden Sprachpakete. Ordner (`C:\Program Files\Tesseract-OCR`) in den `PATH` aufnehmen. Das Tool erkennt den Standardordner auch ohne `PATH`. |
+| Ghostscript | von OCRmyPDF benötigt | |
+| Claude Code (`claude`) | optionale KI | Muss im `PATH` liegen, Anmeldung per Abo. |
+
+Die Python-Pakete stehen in `ms_import/requirements.txt`: `fastapi`, `uvicorn`, `python-multipart`, `pymupdf`, `ocrmypdf`, `pypdf`. `start.bat` installiert sie bei jedem Start.
+
+### Start
+
+1. `ms_import/start.bat` ausführen (Doppelklick). Alternativ in `ms_import/`:
+   ```
+   pip install -r requirements.txt
+   python -m uvicorn app:app --host 127.0.0.1 --port 8765
+   ```
+2. Browser auf `http://localhost:8765`. Ist der Server noch nicht bereit, die Seite neu laden.
+3. Die Statuszeile oben zeigt, welche Werkzeuge gefunden wurden (Tesseract, Ghostscript, Claude, pypdf) und woher die Bibliothek stammt (`db`, `csv`, `none`).
+4. Unter **Einstellungen** den Ausgabeordner wählen (Knopf „Wählen…“ öffnet einen Windows-Dialog auf dem Rechner).
+
+> **Wichtig:** Der Ausgabeordner sollte keine Leerzeichen im Pfad haben. Mit Leerzeichen fand MobileSheets die importierte PDF nicht. Die Option „Leerzeichen in Dateinamen durch _ ersetzen“ betrifft nur Dateinamen, nicht den Ordnerpfad.
+
+### Ordnerstruktur
+
+```
+mobile_sheets/
+├── README.md               diese Datei
+├── docs/
+│   ├── ZIELBILD.md         Anforderungen, Entscheidungen, offene Fragen
+│   └── ZIELBILD_v1.md      Urfassung
+└── ms_import/
+    ├── app.py              Server, Verarbeitung, Export
+    ├── dbread.py           Lesezugriff auf die Datenbankkopie
+    ├── profiles.json       Profile (Standardbelegungen)
+    ├── requirements.txt
+    ├── start.bat
+    ├── static/index.html   gesamte Oberfläche (HTML, CSS, JavaScript)
+    ├── settings.json       entsteht beim Speichern der Einstellungen (nicht im Git)
+    └── work/               entsteht beim Betrieb (nicht im Git)
+        ├── uploads/        hochgeladene PDFs
+        ├── ocr/            OCR-Versionen
+        └── db/             Kopie der MobileSheets-Datenbank (lib.db)
+```
+
+---
+
+## 3. Bedienung
+
+### 3.1 Ablauf eines Laufs
+
+1. **Datenbank wählen.** Beim Start sucht das Tool im `LocalState`-Ordner von MobileSheets nach SQLite-Dateien. Es lädt automatisch die zuletzt gewählte Datenbank, falls sie noch existiert, sonst die einzige gefundene. Gibt es mehrere, wählst du oben aus. „Neu kopieren“ lädt die Datenbank erneut, „Suchen“ scannt den Ordner neu. Ohne Datenbank läuft das Tool ohne Abgleich weiter.
+2. **PDFs hinzufügen** per Drag&Drop oder Klick auf die Fläche. Jede PDF wird im Hintergrund verarbeitet (Status: wartet, OCR läuft, Analyse läuft, bereit, Fehler). Spinner und Balken zeigen die Aktivität, oben steht ein Gesamtfortschritt.
+3. **Zusatzinfos** (einklappbar, gelten für alle Dateien des Laufs): Hinweis, Inhaltsverzeichnis (eine Zeile pro Stück, optional mit Seitenzahl am Ende), Seitenverschiebung (Druckseite 1 = PDF-Seite 1 + Wert). Danach „Alle neu analysieren“. Bei mehreren PDFs dient das Verzeichnis nur dem Titelabgleich, Seitenzahlen daraus gelten nur bei genau einer PDF.
+4. **Übersicht aller Stücke:** kompakte Tabelle mit Datei, Titel, Seiten, Komponisten, Künstler, Setlisten, Album, Ausgabeart und Anzahl der Hinweise.
+5. **Dateibereiche:** pro PDF eine editierbare Tabelle mit einer Zeile pro Song. Spalten: Titel, Seiten, Komponisten, Künstler/Arr., Setlisten, Alben, Genres, Tonarten, Taktarten, Besetzung, Tempi, Sammlungen, Benutzerdefinierte Gruppe, Typen, Schlagwörter, Hinweise.
+   - Mehrfachwerte mit `|` trennen (zum Beispiel `Lammel, Helmut|Bicheler, Urs`).
+   - `+` fügt einen Song hinzu, `–` löscht ihn.
+   - Das ⇉ in der Spaltenüberschrift übernimmt den Wert der ersten Zeile für alle Songs (ergänzend).
+   - Pro PDF gibt es „Songs: automatisch / ein Song / mehrere Songs“, „Neu analysieren“ und „Entfernen“. ↑ ↓ bestimmen die Reihenfolge (wichtig beim Zusammenfügen).
+   - Orange Zeilen sind Duplikate in der Datenbank. Das blockiert den Export nicht.
+6. **Für alle Songs ergänzen** (unten): wählt ein Feld und fügt einen Wert in jedem Song hinzu. Überschreibt nichts. Daneben **Profile**: „Auf alle anwenden“ ergänzt mehrere Felder gleichzeitig.
+7. **Lauf-Einstellungen:** Modus wählen (Kapitel 4), bei verbundenen PDFs optional den Dateinamen.
+8. **Start** schreibt die Ausgabe. Unter dem Knopf steht pro Datei ✔ (geschrieben) oder ⚠ (Hinweis). Der Export wird abgelehnt, wenn ein Song keinen Titel oder keine gültigen Seiten hat.
+9. **Zurücksetzen / neuer Lauf** leert alles (inklusive Zusatzinfos und Modus) und zieht eine frische Datenbankkopie.
+
+### 3.2 Profile
+
+`ms_import/profiles.json` enthält Profile als Zuordnung Feld → Liste von Werten. Ein Profil **ergänzt** Werte, überschreibt nichts. Aktuell:
+
+```json
+{
+  "DHBW": {"collections": ["Sinfonieorchester"], "customgroups": ["DHBW"], "sourcetypes": ["Einzelstimme"]},
+  "Bläserkreis": {"collections": ["Bläserkreis"], "customgroups": ["Blech"]}
+}
+```
+
+Gültige Feldnamen: `composers, artists, albums, genres, keys, signatures, custom, tempos, setlists, collections, customgroups, sourcetypes, keywords`. Die Datei wird bei jedem Aufruf neu gelesen. Ein Editor in der Oberfläche fehlt noch.
+
+---
+
+## 4. Modi eines Laufs
+
+Die Wahl gilt einmal pro Lauf und für alle PDFs.
+
+| Modus (Oberfläche) | `STATE["mode"]` | Ergebnis |
+|---|---|---|
+| Einzelne PDFs | `each` | Jede PDF bleibt eine eigene Datei. Hat sie genau einen Song über alle Seiten, werden die Metadaten in die PDF geschrieben (keine CSV). Sonst PDF + CSV. |
+| Eine PDF mit mehreren Songs | `merge` | Alle PDFs werden in der gewählten Reihenfolge zu einer Datei verbunden. Die Seitenbereiche der Songs werden um die Seitenzahl der vorherigen PDFs verschoben. Ausgabe: PDF + CSV mit allen Songs. |
+| Ein Song aus PDFs | `onesong` | Alle PDFs werden zu einer Datei mit **einem** Song verbunden, zum Beispiel mehrere Stimmen eines Stücks. Titel und Einzelwerte stammen vom ersten Song der ersten Datei, Listenwerte aller Dateien werden ergänzt (Kapitel 12.8). Der Dateiname folgt dem Titel, bis du ihn änderst. Ausgabe: eine PDF mit eingebetteten Metadaten. Schlägt das fehl: PDF + CSV. |
+
+`STATE["merge"]` ist `True`, sobald der Modus nicht `each` ist. Bestehender Code prüft weiterhin diese Bool.
+
+In `onesong` zeigt der Block „Ergebnis: Dieser Song wird geschrieben“ den zusammengefassten Song, den Dateinamen und die Ausgabeart. Den Song bearbeitest du in der Tabelle der ersten Datei.
+
+---
+
+## 5. Ausgabe und Import in MobileSheets
+
+### 5.1 Zwei Ausgabearten
+
+| Art | Wann | Was entsteht |
+|---|---|---|
+| **Metadaten in der PDF** | genau ein Song, der alle Seiten abdeckt, Option „Metadaten in die PDF schreiben“ an | `Name.pdf` mit Info-Dictionary und optional XMP. Keine CSV. |
+| **PDF + CSV** | mehrere Songs, Seitenbereiche, Modus `merge` oder Fehler beim Einbetten | `Name.pdf` (unverändert, ohne Metadaten) und `Name.csv` mit gleichem Namen |
+
+Doppelte Namen bekommen ein Suffix (`_2`, `_3`). Das Tool überschreibt nichts.
+
+### 5.2 Import von PDFs mit Metadaten
+
+1. In MobileSheets **Einstellungen → Importeinstellungen → PDF-Metadaten extrahieren** aktivieren. Die Option ist standardmäßig aus (ab Version 3.8.6 vorhanden).
+2. Die PDFs per Batch-Import hinzufügen. Pro PDF entsteht ein Song.
+3. Ein Titel in den Metadaten überschreibt die Titel-Logik des Importdialogs. Das ist gewollt.
+
+### 5.3 Import von PDF + CSV
+
+- Eine CSV gehört zu genau einer PDF (gleicher Name, gleicher Ordner). Mehrere Paare lassen sich nach bisherigem Wissen nur einzeln importieren.
+- Pflichtspalten: `title`, `pages`. Das Tool schreibt Semikolon als Trennzeichen (einstellbar), UTF-8 mit BOM, Mehrfachwerte mit `|`, Seitenbereiche mit Komma, kein `song-id`.
+- Neue Einträge (Setlisten, Komponisten usw.) legt MobileSheets beim Import selbst an.
+
+### 5.4 Voraussetzungen auf der MobileSheets-Seite
+
+- MobileSheets für Windows ist eine UWP-App und greift nur auf Dateien im eingestellten **Speicherort** zu. Der Ausgabeordner sollte dort liegen oder einer sein, den MobileSheets als Speicherort nutzt.
+- **Der Pfad zum Ausgabeordner darf keine Leerzeichen enthalten.** Beobachtet: Import aus einem Ordner mit Leerzeichen führte zu „Datei nicht gefunden“, ohne Leerzeichen lief alles.
+- Die Datenbank liegt unter `C:\Users\<Name>\AppData\Local\Packages\41730Zubersoft.MobileSheets_*\LocalState`. Das Tool liest nur eine Kopie.
+
+---
+
+## 6. Feldreferenz
+
+Interne Feldnamen sind identisch mit den CSV-Spalten. Alle Listenfelder sind Strings mit `|` als Trenner.
+
+| Feld im Tool | CSV-Spalte | PDF-Metadaten | MobileSheets-Tabelle |
+|---|---|---|---|
+| Titel | `title` | `Title` | `Songs.Title` |
+| Seiten | `pages` | – | `Files.PageOrder` |
+| Komponisten | `composers` | `Author` | `Composer` / `ComposerSongs` |
+| Künstler/Arrangeur | `artists` | `Artist` | `Artists` / `ArtistsSongs` |
+| Alben | `albums` | `Album` | `Books` / `BookSongs` (Annahme) |
+| Genres | `genres` | `Subject` | `Genres` / `GenresSongs` |
+| Tonarten | `keys` | `Key` | `Key` / `KeySongs` |
+| Taktarten | `signatures` | `Signature` | `Signature` / `SignatureSongs` |
+| Besetzung | `custom` | `Custom` | `Songs.Custom` |
+| Tempi | `tempos` | `Tempo` (Name unbestätigt) | `Tempos` |
+| Setlisten | `setlists` | `Setlist` | `Setlists` / `SetlistSong` |
+| Sammlungen | `collections` | `Collection` | `Collections` / `CollectionSong` |
+| Benutzerdefinierte Gruppe | `customgroups` | `CustomGroup` | `CustomGroup` / `CustomGroupSongs` |
+| Typen | `sourcetypes` | `SourceType` | `SourceType` / `SourceTypeSongs` |
+| Schlagwörter | `keywords` | `Keywords` | `Songs.Keywords` |
+
+Regeln:
+- **Namen** (Komponisten, Künstler) in der Form „Vorname Nachname“. „Nachname, Vorname“ wird beim Prüfen automatisch gedreht. Weicht die Schreibweise in der Datenbank ab, erscheint ein Hinweis, die Zielform bleibt.
+- **Künstler** enthält nur Arrangeure (Kapitel 12.5). Der Verlag wird ignoriert.
+- **Besetzung** (`custom`) stammt aus BlechWiki (geplant) oder von dir, zum Beispiel `2+3` oder `2+2|3+2`. Leer lassen, wenn unbekannt. In den PDF-Metadaten steht der Wert unverändert.
+- **PDF-Metadaten:** Mehrfachwerte kommagetrennt (einstellbar). Die Standardfelder `Title`, `Author`, `Subject`, `Keywords` werden immer geschrieben, auch leer, damit Altwerte (zum Beispiel ein Scanner-Autor) verschwinden. Die übrigen Felder nur, wenn sie Werte haben. Zusätzlich schreibt das Tool ein XMP-Paket mit `dc:title` und den Zusatzfeldern im Namensraum `pdfx` (`http://ns.adobe.com/pdfx/1.3/`).
+
+---
+
+## 7. Einstellungen
+
+Gespeichert in `ms_import/settings.json`, änderbar in der Oberfläche. Fehlende Schlüssel erhalten die Standardwerte aus `DEFAULTS` in `app.py`.
+
+| Schlüssel | Standard | Bedeutung |
+|---|---|---|
+| `output_dir` | leer | Ausgabeordner. Ohne Eintrag lehnt „Start“ ab. |
+| `localstate_dir` | automatisch | Ordner, in dem nach Datenbanken gesucht wird. |
+| `last_db` | leer | Zuletzt gewählte Datenbank. Wird automatisch geladen. |
+| `lib_csv` | leer | Rückfall: Bibliothek aus einer MobileSheets-CSV, wenn keine DB nutzbar ist. |
+| `ocr_mode` | `auto` | `auto` (nur bei kaum Text), `always`, `never`. |
+| `ocr_lang` | `deu` | Tesseract-Sprachen, zum Beispiel `deu+eng+lat`. |
+| `ocr_psm` | `11` | Tesseract-Seitenmodus (11 = verstreuter Text). |
+| `ocr_pages` | leer | OCR nur auf diesen Seiten (`1-3`), leer = alle. |
+| `ocr_output` | an | Lief OCR, wird die OCR-Version in den Ausgabeordner geschrieben. |
+| `use_ai` | an | KI-Unterstützung mit `claude -p`. |
+| `claude_cmd` | `claude` | Befehl der Claude-Kommandozeile. |
+| `ai_timeout` | 300 | Zeitlimit des KI-Aufrufs in Sekunden. |
+| `csv_delimiter` | `;` | Trennzeichen der CSV. |
+| `embed_single` | an | Einzel-PDFs mit einem Song: Metadaten einbetten statt CSV. |
+| `pdf_meta_xmp` | an | Zusätzlich XMP schreiben. |
+| `pdf_multi_sep` | `, ` | Trenner für Mehrfachwerte in PDF-Metadaten. |
+| `filename_underscores` | aus | Leerzeichen in Dateinamen durch `_` ersetzen. |
+
+Hinweis zu `ocr_output`: `--force-ocr` rastert die Seiten neu. Größe und Bildqualität können sich gegenüber dem Original ändern.
+
+---
+
+## 8. Fehlersuche
+
+| Symptom | Ursache und Abhilfe |
+|---|---|
+| Browser findet den Server nicht | Der Browser öffnete vor dem Serverstart. Seite neu laden. |
+| „Tesseract: fehlt“ | Nicht installiert oder nicht im `PATH`. `tesseract --version` und `tesseract --list-langs` prüfen. `deu.traineddata` muss vorhanden sein. |
+| „pypdf: fehlt“ | `pip install pypdf` oder `start.bat` verwenden. Ohne `pypdf` fällt das Einbetten auf PDF + CSV zurück (Meldung unter dem Start-Knopf). |
+| Nur der Titel wird vorgeschlagen | Die PDF hat keinen Text und OCR schlug fehl. Graue Zeile neben dem Dateinamen lesen („OCR fehlgeschlagen: …“, „Heuristik (KI-Fehler: …)“). |
+| KI liefert nichts | Zeile „Heuristik (…)“ nennt den Grund. Ist `claude` nicht im `PATH`, wird die Heuristik genutzt. |
+| MobileSheets findet die PDF nicht | Ausgabepfad ohne Leerzeichen wählen. Außerdem Speicherort prüfen (Kapitel 5.4). |
+| MobileSheets zeigt keine Metadaten | Option „PDF-Metadaten extrahieren“ aktivieren. Datei mit `python check_meta.py datei.pdf` oder `exiftool` prüfen. Meldungen unter „Start“ lesen. |
+| Komponist oder Arrangeur fehlt | Arrangeure werden nur übernommen, wenn sie im OCR-Text hinter einem Stichwort stehen (Kapitel 12.5). |
+| Dateien gehen nach Neustart verloren | Der Lauf liegt im Arbeitsspeicher. Neustart verwirft ihn. |
+
+---
+
+## 9. Architektur
+
+### 9.1 Bausteine
+
+```
+Browser (static/index.html, JavaScript, kein Framework)
+   │  HTTP/JSON, Polling /api/state alle 1,5 s
+   ▼
+FastAPI-Server (app.py, uvicorn, 127.0.0.1:8765)
+   ├── Verarbeitung: ThreadPoolExecutor (2 Worker)
+   │     ├── PyMuPDF  → Text, Schriftgrößen, PDF-Zusammenfügen
+   │     ├── OCRmyPDF → Unterprozess (python -m ocrmypdf)
+   │     └── claude -p → Unterprozess (optional)
+   ├── pypdf          → Schreiben der PDF-Metadaten
+   ├── dbread.py      → SQLite-Kopie lesen (Listen, Titelindex)
+   └── Ausgabeordner  → PDF, CSV
+```
+
+### 9.2 Ablauf pro PDF (`process`)
+
+1. Upload speichert die Datei in `work/uploads/<id>_<name>`. Der Eintrag (`item`) erhält die Seitenzahl und den Status `wartet`.
+2. `process` extrahiert den Text mit PyMuPDF. Ist der Text sehr kurz (unter 40 Zeichen pro Seite im Mittel) und `ocr_mode` ist `auto`, läuft OCR. Das Ergebnis liegt in `work/ocr/<id>.pdf`, `item["textpdf"]` zeigt darauf, und der Text wird aus der OCR-Version neu gelesen. Schlägt OCR fehl, bleibt der Originaltext und `item["ocr"]` enthält die Meldung.
+3. `analyze` bestimmt die Songs: zuerst KI (`ai_extract`), bei Fehler oder Abwesenheit die Heuristik. Danach folgen die Arrangeur-Prüfung, `collapse_single` (bei Modus „ein Song“) und `check_song` für Namen, Duplikate und Hinweise.
+4. Der Status wird `bereit` oder `fehler`. Jede Änderung ruft `bump()` auf. Die Oberfläche merkt die erhöhte Versionsnummer beim nächsten Poll und zeichnet neu.
+
+### 9.3 Export (`do_export`)
+
+- **Modus `each`:** pro PDF `output_mode(item)`: `meta` → `write_pdf_meta` (bei Fehler Meldung, danach Rückfall auf Kopie + CSV), `csv` → Kopie plus `write_csv`.
+- **Modus `merge`:** PyMuPDF verbindet die Quellen (`export_src(item)`), Seitenbereiche werden mit `song_row(s, shift)` verschoben, eine CSV.
+- **Modus `onesong`:** wie `merge`, aber mit einem Song aus `combined_song()`. Zuerst wird die verbundene PDF unter einem temporären Namen gespeichert, dann schreibt `write_pdf_meta` die Metadaten in die Zieldatei. Bei Fehler wird zurückbenannt und eine CSV geschrieben.
+- `export_src(item)` liefert die OCR-Version, wenn vorhanden und `ocr_output` an ist, sonst das Original.
+
+### 9.4 Oberfläche
+
+Eine Datei ohne Build-Schritt. Globale Variable `S` hält den letzten Serverzustand. `render()` zeichnet bei neuer Version neu, aber nicht, solange du in einem Feld des Dateibereichs tippst (dann wird `pending` gesetzt und nach dem Verlassen nachgeholt). Eingaben speichert `ed()` bei `change` per `PUT /api/item/{id}/songs`. Die Antwort enthält nur Warnungen und Duplikat-Flag, damit die Eingabefelder nicht überschrieben werden. Wichtige Funktionen: `render`, `renderItems`, `itemHtml`, `renderSummary`, `renderResult`, `renderProg`, `renderCtx`, `renderAll`, `syncName`, `runOpts`, `startRun`, `openSettings`.
+
+---
+
+## 10. Datenmodell
+
+### 10.1 Globaler Zustand (`app.py`)
+
+```python
+STATE = {
+  "ver": int, "libver": int,           # Zähler; ver steigt bei jeder sichtbaren Änderung, libver bei neuer Bibliothek
+  "items": [item, ...],
+  "merge": bool, "merge_name": str,    # merge ist True, sobald mode != "each"
+  "mode": "each" | "merge" | "onesong",
+  "db": {"selected": str, "msg": str, "dbs": [{"path","name","size","mtime"}]},
+  "done": [str, ...],                  # Meldungen des letzten Exports
+  "ctx": {"note": str, "toc": str, "offset": int},   # gemeinsame Zusatzinfos
+}
+SETTINGS   # Dict aus DEFAULTS + settings.json
+LIB        # aktuelle Bibliothek (siehe 10.4)
+TEXTS      # item-id -> Liste der Seitentexte (nicht serialisiert)
+LOCK, POOL # RLock, ThreadPoolExecutor(max_workers=2)
+```
+
+### 10.2 Eintrag (`item`)
+
+| Feld | Typ | Bedeutung |
+|---|---|---|
+| `id` | str | 8 Zeichen, vergeben beim Upload |
+| `name` | str | ursprünglicher Dateiname |
+| `path` | str | Pfad der hochgeladenen Kopie (wird nicht an die Oberfläche gesendet) |
+| `npages` | int | Seitenzahl |
+| `status` | str | `wartet`, `ocr`, `analyse`, `bereit`, `fehler` |
+| `msg` | str | Fehlermeldung |
+| `ocr` | str | Ergebnis der OCR-Entscheidung |
+| `how` | str | „KI“ oder „Heuristik (…)“ |
+| `detected` | str | „ein Song“ oder „mehrere“ |
+| `mode` | str | `auto`, `single`, `multi` |
+| `ctx` | dict | **dieselbe Instanz wie `STATE["ctx"]`** (siehe 14) |
+| `songs` | list | Songs (10.3) |
+| `textpdf` | str | Pfad der OCR-Version, falls OCR lief (nicht an die Oberfläche gesendet) |
+| `out` | str | wird nur in `/api/state` ergänzt: `meta` oder `csv` |
+
+### 10.3 Song
+
+```python
+{"title": str, "pages": "1-3,5", "conf": float|None, "warn": [str], "dup": bool, "note": [str],
+ "composers": "A|B", "artists": "", "albums": "", "genres": "", "keys": "", "signatures": "",
+ "custom": "", "tempos": "", "setlists": "", "collections": "", "customgroups": "",
+ "sourcetypes": "", "keywords": ""}
+```
+
+`note` trägt Hinweise der Analyse (zum Beispiel „Titel aus Dateiname“). `check_song` hängt sie vor die berechneten Warnungen. Der Wert `conf` unter 0,7 erzeugt „Unsicher (…)“.
+
+### 10.4 Bibliothek (`dbread.py`)
+
+```python
+{"source": "db"|"csv"|"none", "msg": str, "songs": int,
+ "lists":  {feld: [[name, anzahl], ...]},        # sortiert nach Häufigkeit
+ "keymap": {feld: {name_key: name}},             # für Namensabgleich
+ "titles": {norm_title: [{"title","composers": {name_key,...}}]},
+ "files":  {basename.casefold(), ...}}           # Dateinamen aus Files.Path
+```
+
+`name_key` sortiert die Wörter eines Namens (ohne Komma und Punkt, kleingeschrieben). So passen „Veil, Friedrich“ und „Friedrich Veil“ zusammen.
+
+### 10.5 Datenbanktabellen (`dbread.TABLES`)
+
+Feld → (Tabelle, Namensspalte, Verknüpfungstabelle, Verknüpfungsspalte):
+`composers`: Composer/Name, ComposerSongs, ComposerId · `artists`: Artists/Name, ArtistsSongs, ArtistId · `albums`: Books/Title, BookSongs, BookId · `genres`: Genres/Type, GenresSongs, GenreId · `keys`: Key/Name, KeySongs, KeyId · `signatures`: Signature/Name, SignatureSongs, SignatureId · `setlists`: Setlists/Name, SetlistSong, SetlistId · `collections`: Collections/Name, CollectionSong, CollectionId · `customgroups`: CustomGroup/Name, CustomGroupSongs, GroupId · `sourcetypes`: SourceType/Type, SourceTypeSongs, SourceTypeId.
+Pflichttabellen: `Songs`, `Composer`, `ComposerSongs`. Fehlt eine davon, gilt die Datenbank als unbrauchbar (Rückfall). Fehlende Zusatztabellen werden übersprungen.
+
+---
+
+## 11. HTTP-API
+
+Alles unter `http://127.0.0.1:8765`. JSON, keine Authentifizierung (nur lokal).
+
+| Methode und Pfad | Zweck |
+|---|---|
+| `GET /` | liefert `static/index.html` |
+| `GET /api/state` | gesamter Zustand (Items, Einstellungen, Werkzeugstatus, Profile, `ctx`, `combined`) |
+| `GET /api/lib` | Vorschlagslisten pro Feld |
+| `GET /api/combined` | der Song des Modus `onesong` |
+| `POST /api/settings` | Einstellungen speichern (nur bekannte Schlüssel) |
+| `POST /api/db/scan` | Datenbanken neu suchen |
+| `POST /api/db/select` | Datenbank wählen, kopieren, lesen, `last_db` speichern |
+| `POST /api/upload` | PDFs hochladen (multipart, Feld `files`) |
+| `PUT /api/item/{id}/songs` | Songs eines Eintrags ersetzen (prüft Namen, Duplikate) |
+| `PUT /api/item/{id}/ctx` | Songmodus (`mode`) eines Eintrags, Zusatzinfos |
+| `POST /api/item/{id}/reanalyze` | Eintrag neu analysieren |
+| `DELETE /api/item/{id}` | Eintrag entfernen |
+| `POST /api/move` | Reihenfolge ändern (`id`, `dir` = up/down) |
+| `PUT /api/ctx` | gemeinsame Zusatzinfos setzen |
+| `POST /api/reanalyze_all` | alle fertigen Einträge neu analysieren |
+| `POST /api/run/options` | Modus (`mode`) und Dateiname (`merge_name`) setzen |
+| `POST /api/apply_all` | Wert in allen Songs ergänzen (`field`, `value`) |
+| `POST /api/apply_profile` | Profil auf alle Songs anwenden (`name`) |
+| `POST /api/pick` | Ordner- oder Dateidialog öffnen (`kind` = dir/file, `initial`) |
+| `POST /api/run/start` | Export ausführen (400 bei Fehlern in den Daten) |
+| `POST /api/run/reset` | Lauf leeren, Datenbank neu kopieren |
+
+---
+
+## 12. Erkennungslogik im Detail
+
+### 12.1 Rückfallstufen
+
+| Stufe | Voraussetzung | Leistung |
+|---|---|---|
+| 0 | nichts | Dateiname als Titel, manuelle Eingabe |
+| 1 | Text oder OCR | Titel aus Schriftgröße und Dateiname, Komponist aus der Position, Inhaltsverzeichnis |
+| 2 | Datenbankkopie | Namensabgleich, Duplikatwarnung, Auswahllisten |
+| 3 | `claude -p` | Extraktion mit Konfidenz, Songerkennung |
+| 4 | Internet | BlechWiki, IMSLP (geplant, nicht umgesetzt) |
+
+Jede Stufe ist optional. Jeder Fehler einer höheren Stufe führt zur niedrigeren, nie zum Abbruch.
+
+### 12.2 Titel bei einem Song (`single_song_guess`)
+
+1. `clean_stem(name)`: Dateiname ohne Endung, `_` zu Leerzeichen, führende Nummerierung („08 “, „3 - “) entfernt. Generische Namen (`scan0012`, `IMG_2034`, `Dokument1`) ergeben leer.
+2. `title_candidates(pdf)`: Textzeilen der ersten beiden Seiten mit Schriftgröße. Gleich große, direkt aufeinanderfolgende Zeilen werden verbunden (zweizeilige Titel). `plausible_title` verwirft Instrumentennamen, Copyright, Seitenzahlen.
+3. `name_sim(kandidat, dateiname)`: Ähnlichkeit 0 bis 1. Leerzeichen werden ignoriert. Enthaltensein zählt mindestens 0,8, wenn die kürzere Zeichenkette mindestens 4 Zeichen und 40 % der längeren hat. Bei „A - B“ werden die Teile einzeln geprüft.
+4. Entscheidung: Ähnlichkeit ≥ 0,75 → Textzeile als Titel (Konfidenz 0,85). Sonst Dateiname (0,55, Hinweis mit der größten Schrift). Ohne Dateiname die größte Schrift der ersten Seite (0,4). Zuletzt die erste Textzeile (0,2).
+
+### 12.3 Komponist und Arrangeur ohne KI
+
+- `guess_people`: Zeilen in den ersten 25 Zeilen, die mit „Musik:“, „Komponist“, „Melodie“ (Komponist) oder „Satz:“, „Arr.“, „Bearb.“ (Arrangeur) beginnen.
+- `people_below_title`: Falls dort nichts steht, werden rechtsbündige Zeilen kurz unter dem Titel genommen (rechte Hälfte der Seite, Abstand unter dem Titel höchstens `max(120, 6 × Schriftgröße)`). „Satz:“ und „Arr.“ ergeben einen Arrangeur, „Text:“ wird übersprungen, die erste unbeschriftete Zeile ist der Komponist. Klammern und Jahreszahlen werden entfernt, Großbuchstaben normalisiert.
+
+### 12.4 Mehrere Stücke pro PDF (`heuristic`)
+
+- **Inhaltsverzeichnis mit Seitenzahlen** und genau einer PDF: Songs mit Bereich bis zur nächsten Startseite. Die Seitenverschiebung wird addiert.
+- **Inhaltsverzeichnis nur mit Titeln:** Jeder Titel wird per `best_page_for` (unscharf, Reihenfolge erzwungen) im Text gesucht. Nicht gefundene Titel werden bei genau einer PDF als Songs ohne Seiten angehängt (Konfidenz 0,3), bei mehreren PDFs ignoriert.
+- **Album:** Der bereinigte Dateiname (Heftname) kommt in `albums`.
+- Ohne Verzeichnis gilt „ein Song“ (12.2).
+- Der Modus „ein Song“ eines Eintrags fasst Mehrfach-Ergebnisse zusammen (`collapse_single`), „mehrere“ erzwingt nichts.
+
+### 12.5 Arrangeur-Regel
+
+Arrangeure werden nur übernommen, wenn sie im OCR-Text direkt hinter oder unter einem Stichwort stehen (`ARR_CTX`: Bearb., Bearbeitung, Arr., Arrangement, arranged, Satz, transcribed, Instrumentation, Setting, Harm.). Der Name wird unscharf geprüft (Nachname, Ähnlichkeit ≥ 0,85, wegen OCR-Fehlern). Alle anderen Namen in `artists` werden entfernt und im Hinweis genannt. Hintergrund: Die KI setzte den Komponisten aus dem Notenkopf fälschlich als Arrangeur. Vorhandene PDF-Metadaten fließen nirgends in die Erkennung ein.
+
+### 12.6 KI-Aufruf (`ai_extract`)
+
+- Aufruf: `claude -p --output-format json`, der Prompt geht über die Standardeingabe. Das Tool wertet das Feld `result` aus und sucht darin das erste bis letzte `{ … }`.
+- Der Prompt enthält: Antwortformat (JSON mit `songs`), Regeln (Namen „Vorname Nachname“, nichts erfinden, Arrangeur-Regel), Dateiname mit Hinweis (Titel bei einem Stück, Heftname bei mehreren), Zusatzinfos, Inhaltsverzeichnis, Seitenverschiebung, die 300 häufigsten Komponisten der Datenbank und den OCR-Text (je Seite 1500 Zeichen, insgesamt höchstens 60.000).
+- Die KI hat keine Werkzeuge (keine Websuche) und schreibt nichts. Jeder Fehler wird in `item["how"]` sichtbar und führt zur Heuristik.
+
+### 12.7 Namens- und Duplikatprüfung (`check_song`)
+
+- Komponisten und Künstler werden auf „Vorname Nachname“ gedreht.
+- Hinweise: „in DB als »…«“ bei abweichender Schreibweise, „ähnlich in DB“ bei Tippfehlern (Ähnlichkeit ≥ 0,9).
+- Duplikat: normalisierter Titel stimmt überein und die Komponisten überlappen (oder eine Seite hat keine). Anderer Komponist ergibt nur einen Hinweis. Ein Dateiname aus `Files.Path` ergibt „Dateiname bereits in DB“. Nichts davon blockiert den Export.
+
+### 12.8 Zusammengefasster Song (`combined_song`, Modus `onesong`)
+
+Basis ist der erste Song der ersten Datei. Für `composers, artists, setlists, collections, customgroups, sourcetypes, genres, keywords` wird die Vereinigung aller Songs aller Dateien gebildet (ohne Dubletten, ohne Beachtung der Groß-/Kleinschreibung). Für `albums, keys, signatures, custom, tempos` gilt der Wert der Basis, sonst der erste vorhandene. `pages` ist `1-N` über die Summe aller Seiten.
+
+---
+
+## 13. Entscheidungen und Begründungen
+
+| Entscheidung | Begründung |
+|---|---|
+| Zwei getrennte Werkzeuge (A Import, B Bereinigung) | Der Import ist regelmäßig und muss robust sein, die Bereinigung ist einmalig und darf händisch sein. Module (OCR, Extraktion, Abgleich) bleiben wiederverwendbar. |
+| CSV beziehungsweise PDF-Metadaten statt Schreiben in die Datenbank | Offiziell unterstützte Wege. Kein Risiko für die Datenbank, kein Schemazwang bei App-Updates. Direktes Schreiben nur, falls beide Wege scheitern. |
+| Datenbank nur als Kopie, nur lesend (`mode=ro`, inklusive `-wal`/`-shm`) | Das Original bleibt unberührt. Laufende Schreibzugriffe von MobileSheets stören nicht. |
+| Mehrere Datenbanken, Wahl einmal pro Lauf, letzte Wahl wird gemerkt | MobileSheets kann mehrere Bibliotheken haben. Beim Start soll nichts abgefragt werden müssen. |
+| Eine CSV pro PDF, gleicher Name | So verlangt es der MobileSheets-Import. Mehrere Paare in einem Durchgang sind nicht belegt. |
+| Einzel-PDFs mit Metadaten statt CSV | MobileSheets liest die PDF-Metadaten beim Batch-Import. Das spart die Handarbeit pro Datei. Mehrstück-PDFs brauchen Seitenbereiche, die nur die CSV kennt. |
+| Standardfelder der PDF-Metadaten immer schreiben | Scanner und Autorenprogramme hinterlassen Autor und Titel. Die müssen verschwinden, sonst landen sie als Komponist in MobileSheets. |
+| Nach dem Schreiben wird der Titel zurückgelesen | Ein Test an der echten Datei ist billig. Ohne ihn blieb ein stiller Rückfall unentdeckt. |
+| Fehler bei Metadaten sind sichtbar (⚠ mit Fehlerart) | Früher stand der Hinweis unauffällig in einer Zeile, und der Nutzer sah nur eine PDF ohne Metadaten. |
+| Namensform „Vorname Nachname“ für Neues | Einheitlich für neue Importe. Alte Namen („Nachname, Vorname“) bereinigt später Werkzeug B. Der Namensabgleich warnt nur, er ändert nichts. |
+| Arrangeure nur mit OCR-Beleg | Fehler traten wiederholt auf (Komponist als Arrangeur). Ein deterministischer Test ist verlässlicher als eine Prompt-Anweisung. |
+| Verlag wird ignoriert | MobileSheets hat dafür kein Feld. |
+| KI schlägt vor, Nutzer bestätigt, KI optional | Kontrolle bleibt beim Nutzer. Das Tool muss ohne Abo, Netz und Datenbank laufen. |
+| KI ohne Werkzeuge | Ausgaben bleiben reproduzierbar. Web-Recherche soll später kontrolliert vom Tool kommen (BlechWiki per Python), nicht frei von der KI. |
+| Profile und „Für alle“ ergänzen nur | Verhindert den Verlust von Werten. |
+| `custom` = Besetzung, nur wenn vorhanden | Nicht raten. Der Wert soll später aus BlechWiki kommen. |
+| Ein Modus pro Lauf | Einfachere Oberfläche. Ein weiterer Lauf ist jederzeit möglich. |
+| Lauf im Arbeitsspeicher | Einfachheit. Nutzer ist allein, Läufe sind kurz. |
+| Kein Frontend-Framework, eine HTML-Datei | Keine Build-Kette, einfache Weitergabe. |
+| OCR-Version als Ausgabe (Option) | Die Datei mit Textebene ist für Nutzer und Fehlersuche besser. Preis: neu gerasterte Seiten. |
+| Ordner- und Dateiauswahl über tkinter auf dem Server | Browser liefern aus Sicherheitsgründen keine vollständigen Pfade. Server und Browser laufen auf demselben Rechner. |
+| Gemeinsame Zusatzinfos für alle Dateien | Ein Inhaltsverzeichnis gehört meist zu einem Heft, nicht zu einer einzelnen Datei. |
+
+---
+
+## 14. Regeln für Änderungen (für KI-Agenten)
+
+**Grundsätze**
+- Das Tool muss ohne KI, ohne Internet und ohne Datenbank funktionieren. Neue Funktionen brauchen einen Rückfall und dürfen den Lauf nie abbrechen.
+- Nie in die MobileSheets-Datenbank oder in den `LocalState`-Ordner schreiben. Nur Kopien lesen.
+- Originale (`work/uploads`) nicht verändern. Ausgaben nur in den Ausgabeordner und nur mit neuem Namen (`unique_stem`).
+- Nutzerdaten nie stillschweigend überschreiben: „Für alle“, Profile und Zusammenführen ergänzen nur.
+- Fehler sichtbar machen (Hinweis in der Oberfläche), nicht verschlucken.
+
+**Fallstricke im Code**
+- `item["ctx"]` ist **dasselbe Objekt** wie `STATE["ctx"]`. Nur mit `update()` ändern, nie neu zuweisen, sonst verlieren die Einträge die Verbindung.
+- Listenfelder sind Strings mit `|`. Zugriff über `split_vals` und `join_vals`, nicht über `split("|")`.
+- `STATE["merge"]` bleibt als Bool erhalten und ist `True` bei `merge` und `onesong`. Neue Prüfungen auf den Modus verwenden `STATE["mode"]`.
+- Änderungen mit sichtbarer Wirkung rufen `bump()` auf. `PUT /api/item/{id}/songs` bumpt absichtlich nicht, sonst überschreibt die Oberfläche laufende Eingaben.
+- Neue Songfelder müssen an vier Stellen ergänzt werden: `LIST_FIELDS`, `CSV_COLUMNS`, `write_pdf_meta` und in `static/index.html` die Listen `F` und `L`. Für Auswahllisten außerdem `dbread.TABLES`.
+- `new_song` definiert die Grundfelder. `put_songs` übernimmt nur Schlüssel, die dort vorkommen. Ein neues Songfeld ohne Eintrag in `new_song` geht beim Bearbeiten verloren.
+- OCR und KI laufen in Unterprozessen. Deren Ausgaben sind Windows-Codepages: immer `encoding="utf-8", errors="replace"` setzen.
+- Pfade sind Windows-Pfade. `pathlib` verwenden, keine festen Laufwerksbuchstaben außer als Zusatzprüfung (Tesseract).
+- Sichtbare Texte sind Deutsch. Der Python-Code nutzt in Meldungen teils `\u`-Escapes. Dateien sind UTF-8.
+
+**Entwicklungsablauf**
+- Das Projekt entstand bisher über Patch-Skripte (`patch_v2.py` bis `patch_v7.py`), die Textstellen ersetzen und bei nicht eindeutigen Ankern abbrechen. Mit dem Git-Repository sind direkte Änderungen an den Dateien vorzuziehen. Danach diese README und `docs/ZIELBILD.md` anpassen.
+- Es gibt keine automatisierten Tests. Prüfen heißt: `python -m uvicorn app:app`, eine Test-PDF hochladen, Ausgabe kontrollieren. Für Metadaten `python check_meta.py datei.pdf` (liest Info-Dictionary und XMP mit `pypdf`) oder `exiftool`.
+- Wo FastAPI oder PyMuPDF fehlen (zum Beispiel in einer Sandbox), lassen sich reine Funktionen (`heuristic`, `check_song`, `name_sim`, `write_pdf_meta`, `dbread.read_library`) mit Stub-Modulen testen.
+- Die Ausgabe von MobileSheets (Import, Mehrfachwerte, Feldnamen) lässt sich nur am MobileSheets-Rechner prüfen. Das Verhalten ist aus Forenbeiträgen abgeleitet, nicht dokumentiert.
+
+**Bevor eine Entscheidung aus Kapitel 13 geändert wird:** Begründung lesen. Die Tabelle nennt, was früher schiefging.
+
+---
+
+## 15. Grenzen, offene Tests, Ausblick
+
+**Bekannte Grenzen**
+- Der Lauf wird nicht gespeichert. Server-Neustart verwirft ihn.
+- Mehrfachwerte in Auswahlfeldern vervollständigt der Browser nur für den ganzen Feldinhalt, nicht pro Wert.
+- Vorschlagslisten sind auf 500 Werte begrenzt.
+- OCR-Fortschritt ist nicht messbar (Balken zeigen Aktivität, keinen Prozentwert).
+- Der Modus `onesong` bearbeitet den Song in der Tabelle der ersten Datei. Ein eigener Editor für den zusammengefassten Song fehlt.
+- Die Songerkennung „ein oder mehrere“ ist einfach: ein Inhaltsverzeichnis mit mindestens zwei Einträgen ergibt mehrere Songs, sonst einer.
+- Nicht umgesetzt: BlechWiki, IMSLP, Wikipedia, Websuche, Profil-Editor, Werkzeug B.
+
+**Am MobileSheets-Rechner zu prüfen**
+1. Werden Mehrfachwerte bei Sammlungen und Setlisten aus den PDF-Metadaten aufgeteilt oder als ein Name behandelt?
+2. Entstehen Doppelungen durch Info-Dictionary plus XMP? Gegebenenfalls `pdf_meta_xmp` abschalten.
+3. Heißt das Tempo-Feld wirklich `Tempo`?
+4. Ist die Spalte `albums` die Tabelle `Books`?
+5. Mehrere PDF + CSV in einem Durchgang importieren: geht das?
+6. Wirken `sourcetypes` und `customgroups` im CSV-Import?
+7. Wo muss der Ausgabeordner liegen, damit MobileSheets importierte PDFs findet (Speicherort)?
+
+**Ausblick (nach Priorität)**
+1. BlechWiki-Anbindung (Titel, Komponisten, Besetzung, Heftinhalte) als kontrollierte Python-Recherche, deren Ergebnis die KI nur auswertet. Danach IMSLP für Orchestermusik.
+2. Messung der Trefferquote an einem Testsatz (Ziel: etwa 85 % der Felder Titel und Komponist ohne Korrektur).
+3. Profil-Editor und Speichern des Laufs.
+4. Werkzeug B zur Bereinigung des Bestands (Namensform, Dubletten).
+
+---
+
+## 16. Änderungshistorie
+
+| Stand | Änderung |
+|---|---|
+| Grundgerüst | Upload, OCR, Heuristik und KI, editierbare Tabelle, Zusammenfügen, Export PDF + CSV, Profile. |
+| Patch 2 | Ordner- und Dateidialog, gemeinsame Zusatzinfos, Fortschrittsanzeige, Option „Leerzeichen ersetzen“, Tesseract-Prüfung auch ohne `PATH`. |
+| Patch 3 | Titel aus Dateiname und Schriftgröße, Metadaten in Einzel-PDFs, Übersicht aller Stücke, Spalte Setlisten nach Künstler. |
+| Patch 4 | `pypdf`-Anzeige, Prüfung der geschriebenen Metadaten, sichtbare Warnungen, Start-Knopf „Start“, `check_meta.py`. |
+| Patch 5 | Letzte Datenbank merken, Profile „DHBW“ und „Bläserkreis“, Feld Typen (`sourcetypes`), OCR-Version als Ausgabe, Komponist aus der Position unter dem Titel. |
+| Patch 6 | „Für alle“ nach unten, Modus „Ein Song aus PDFs“, Arrangeur-Prüfung gegen den OCR-Text. |
+| Patch 7 | Dateiname aus dem ersten Song, Ergebnis-Zeile, Lauf-Einstellungen oberhalb von Start, diese Dokumentation. |

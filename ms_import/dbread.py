@@ -13,6 +13,7 @@ TABLES = {
     "setlists":     ("Setlists",    "Name",  "SetlistSong",      "SetlistId"),
     "collections":  ("Collections", "Name",  "CollectionSong",   "CollectionId"),
     "customgroups": ("CustomGroup", "Name",  "CustomGroupSongs", "GroupId"),
+    "sourcetypes":  ("SourceType",  "Type",  "SourceTypeSongs",  "SourceTypeId"),
 }
 REQUIRED = ["Songs", "Composer", "ComposerSongs"]
 
