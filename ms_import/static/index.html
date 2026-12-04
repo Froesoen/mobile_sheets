@@ -57,12 +57,13 @@ dialog label{display:block;margin:6px 0 2px;font-size:13px}dialog input,dialog s
  <b>Lauf:</b>
  <label><input type="radio" name="merge" value="each" checked onchange="runOpts()"> Einzelne PDFs</label>
  <label><input type="radio" name="merge" value="merge" onchange="runOpts()"> Eine PDF mit mehreren Songs</label>
- <label><input type="radio" name="merge" value="onesong" onchange="runOpts()"> Ein Song aus PDFs</label>
+ <label><input type="radio" name="merge" value="onesong" onchange="runOpts()"> Ein Song aus mehreren PDFs</label>
  <input id="mname" placeholder="Name der zusammengefügten Datei" style="display:none;width:260px" oninput="nameTouched=this.value!==''" onchange="runOpts()">
  <span style="color:#6b7280">Reihenfolge mit ↑ ↓ an den Dateien.</span> <span id="modehint" style="color:#b45309"></span>
 </div>
 <div class="item" id="resbox" style="display:none;padding:6px 12px"><b>Ergebnis: Dieser Song wird geschrieben</b>
  <div style="margin:4px 0;color:#374151">Datei: <span id="resfile"></span></div>
+ <div id="resedit" style="margin:4px 0"></div>
  <div class="tablewrap"><table id="restab"></table></div></div>
 <div class="bar"><button class="primary" onclick="startRun()">Start</button>
  <button onclick="resetRun()">Zurücksetzen / neuer Lauf</button><span id="msg"></span></div>
@@ -157,20 +158,39 @@ function renderCtx(){const d=$("ctxd");if(d.contains(document.activeElement))ret
  $("c-note").value=c.note||"";$("c-toc").value=c.toc||"";$("c-off").value=c.offset||0}
 function renderSummary(){syncName();const rows=[];S.items.forEach(it=>it.songs.forEach(s=>rows.push([it,s])));
  $("sumcnt").textContent=S.mode=="onesong"&&S.combined?`(1 Song aus ${S.items.length} PDFs: ${S.combined.title}, Seiten ${S.combined.pages})`:`(${rows.length} Stücke aus ${S.items.length} Dateien)`;
- $("modehint").textContent=S.mode=="onesong"?"Titel und Werte stammen von der ersten Datei, Werte der anderen werden ergänzt.":"";
+ $("modehint").textContent=S.mode=="onesong"?"Titel und Werte stammen von der ersten Datei, Werte der anderen werden ergänzt. Im Ergebnis unten anpassbar.":"";
  const out=it=>S.mode=="onesong"?"1 Song, 1 PDF":S.merge?"PDF + CSV (zusammengefügt)":(it.out=="meta"?"Metadaten in PDF":"PDF + CSV");
  $("sumtab").innerHTML="<thead><tr><th>#</th><th>Datei</th><th>Titel</th><th>Seiten</th><th>Komponisten</th><th>Künstler/Arr.</th><th>Setlisten</th><th>Album</th><th>Ausgabe</th><th>Hinweise</th></tr></thead><tbody>"+
  rows.map(([it,s],i)=>`<tr class="${s.dup?'dup':''}"><td>${i+1}</td><td><a href="#it-${it.id}">${esc(it.name)}</a></td><td>${esc(s.title)}</td><td>${esc(s.pages)}</td><td>${esc(s.composers)}</td><td>${esc(s.artists)}</td><td>${esc(s.setlists)}</td><td>${esc(s.albums)}</td><td>${out(it)}</td><td class="warn" title="${esc((s.warn||[]).join(" | "))}">${(s.warn||[]).length?(s.warn.length+" ⚠"):""}</td></tr>`).join("")+"</tbody>"}
 let nameTouched=false;
 function syncName(){if(!S||S.mode!="onesong"||nameTouched)return;
- const t=(S.items[0]&&S.items[0].songs[0]&&S.items[0].songs[0].title)||"";const m=$("mname");
+ const t=(S.combined&&S.combined.title)||(S.items[0]&&S.items[0].songs[0]&&S.items[0].songs[0].title)||"";const m=$("mname");
  if(m.value!==t){m.value=t;api("/api/run/options","POST",{mode:S.mode,merge_name:t})}}
-async function refreshCombined(){if(S&&S.mode=="onesong"){S.combined=await api("/api/combined");renderResult();syncName()}}
+async function refreshCombined(){if(S&&S.mode=="onesong"&&!resSaving){S.combined=await api("/api/combined");renderResult();syncName()}}
+let resSaving=0;
+function renderResFile(){const c=S.combined,fname=($("mname").value||c.title||"").trim();
+ $("resfile").textContent=fname+".pdf · "+(S.settings.embed_single?"Metadaten in der PDF, keine CSV":"PDF + CSV")}
+function renderResHint(){$("resedit").innerHTML=S.combined.edited
+ ?`<span style="color:#b45309">Manuell angepasst. Änderungen in den Dateitabellen wirken hier nicht mehr.</span> <button onclick="resetCombined()">Aus den Dateien neu übernehmen</button>`
+ :`<span style="color:#6b7280">Zusammengefasst aus den Dateien. Änderungen in dieser Tabelle haben Vorrang.</span>`}
 function renderResult(){const b=$("resbox"),c=S&&S.combined;
  if(!S||S.mode!="onesong"||!c){b.style.display="none";return}
- b.style.display="";const cols=F.filter(f=>c[f]);const fname=($("mname").value||c.title||"").trim();
- $("restab").innerHTML="<thead><tr><th>Titel</th><th>Seiten</th>"+cols.map(f=>`<th>${L[f]}</th>`).join("")+"</tr></thead><tbody><tr><td>"+esc(c.title)+"</td><td>"+esc(c.pages)+"</td>"+cols.map(f=>`<td>${esc(c[f])}</td>`).join("")+"</tr></tbody>";
- $("resfile").textContent=fname+".pdf · "+(S.settings.embed_single?"Metadaten in der PDF, keine CSV":"PDF + CSV")}
+ b.style.display="";renderResFile();
+ const a=document.activeElement;if(resSaving||(b.contains(a)&&a.tagName=="INPUT"))return;
+ renderResHint();
+ $("restab").innerHTML=`<thead><tr><th>Titel*</th><th>Seiten</th>${F.map(f=>`<th>${L[f]}</th>`).join("")}<th>Hinweise</th></tr></thead>
+  <tbody><tr id="r-comb" class="${c.dup?'dup':''}">
+  <td><input class="t" value="${esc(c.title)}" onchange="edComb('title',this.value)"></td>
+  <td><input class="p" value="${esc(c.pages)}" disabled title="Ergibt sich aus der Seitenzahl aller PDFs"></td>
+  ${F.map(f=>`<td><input list="dl-${f}" onfocus="dl(this,'${f}')" value="${esc(c[f])}" onchange="edComb('${f}',this.value)"></td>`).join("")}
+  <td class="warn" id="w-comb">${esc((c.warn||[]).join(" · "))}</td></tr></tbody>`}
+async function edComb(f,v){const c=S.combined;c[f]=v;c.edited=true;resSaving++;
+ try{const r=await api("/api/combined","PUT",{song:c});c.warn=r.warn;c.dup=r.dup;
+  $("w-comb").textContent=r.warn.join(" · ");$("r-comb").className=r.dup?"dup":""}
+ catch(e){$("msg").textContent="Fehler: "+e.message}
+ finally{resSaving--}
+ renderResHint();syncName();renderResFile();renderSummary()}
+async function resetCombined(){await api("/api/combined","DELETE");S.combined=await api("/api/combined");renderResult();syncName();renderSummary()}
 async function ctxAll(){await api("/api/ctx","PUT",{note:$("c-note").value,toc:$("c-toc").value,offset:+$("c-off").value||0})}
 async function reanalyzeAll(){await ctxAll();await api("/api/reanalyze_all","POST");poll()}
 const PICK={output_dir:"dir",localstate_dir:"dir",lib_csv:"file"};

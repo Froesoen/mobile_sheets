@@ -146,11 +146,11 @@ Die Wahl gilt einmal pro Lauf und für alle PDFs.
 |---|---|---|
 | Einzelne PDFs | `each` | Jede PDF bleibt eine eigene Datei. Hat sie genau einen Song über alle Seiten, werden die Metadaten in die PDF geschrieben (keine CSV). Sonst PDF + CSV. |
 | Eine PDF mit mehreren Songs | `merge` | Alle PDFs werden in der gewählten Reihenfolge zu einer Datei verbunden. Die Seitenbereiche der Songs werden um die Seitenzahl der vorherigen PDFs verschoben. Ausgabe: PDF + CSV mit allen Songs. |
-| Ein Song aus PDFs | `onesong` | Alle PDFs werden zu einer Datei mit **einem** Song verbunden, zum Beispiel mehrere Stimmen eines Stücks. Titel und Einzelwerte stammen vom ersten Song der ersten Datei, Listenwerte aller Dateien werden ergänzt (Kapitel 12.8). Der Dateiname folgt dem Titel, bis du ihn änderst. Ausgabe: eine PDF mit eingebetteten Metadaten. Schlägt das fehl: PDF + CSV. |
+| Ein Song aus mehreren PDFs | `onesong` | Alle PDFs werden zu einer Datei mit **einem** Song verbunden, zum Beispiel mehrere Stimmen eines Stücks. Titel und Einzelwerte stammen vom ersten Song der ersten Datei, Listenwerte aller Dateien werden ergänzt (Kapitel 12.8). Der Song ist im Ergebnis-Block anpassbar. Der Dateiname folgt dem Titel, bis du ihn änderst. Ausgabe: eine PDF mit eingebetteten Metadaten. Schlägt das fehl: PDF + CSV. |
 
 `STATE["merge"]` ist `True`, sobald der Modus nicht `each` ist. Bestehender Code prüft weiterhin diese Bool.
 
-In `onesong` zeigt der Block „Ergebnis: Dieser Song wird geschrieben“ den zusammengefassten Song, den Dateinamen und die Ausgabeart. Den Song bearbeitest du in der Tabelle der ersten Datei.
+In `onesong` zeigt der Block „Ergebnis: Dieser Song wird geschrieben“ den zusammengefassten Song als editierbare Tabelle, dazu Dateiname und Ausgabeart. Die Tabelle funktioniert wie die Dateitabellen (Auswahllisten, Namensprüfung, Hinweise). Die Seiten ergeben sich aus der Gesamtseitenzahl und sind nicht editierbar. Sobald du dort etwas änderst, gilt deine Fassung, und Änderungen in den Dateitabellen wirken nicht mehr auf das Ergebnis. „Aus den Dateien neu übernehmen“ verwirft die Anpassung.
 
 ---
 
@@ -310,6 +310,7 @@ STATE = {
   "db": {"selected": str, "msg": str, "dbs": [{"path","name","size","mtime"}]},
   "done": [str, ...],                  # Meldungen des letzten Exports
   "ctx": {"note": str, "toc": str, "offset": int},   # gemeinsame Zusatzinfos
+  "combined_edit": dict | None,        # onesong: angepasster Song (title + Listenfelder), None = berechnet
 }
 SETTINGS   # Dict aus DEFAULTS + settings.json
 LIB        # aktuelle Bibliothek (siehe 10.4)
@@ -376,7 +377,9 @@ Alles unter `http://127.0.0.1:8765`. JSON, keine Authentifizierung (nur lokal).
 | `GET /` | liefert `static/index.html` |
 | `GET /api/state` | gesamter Zustand (Items, Einstellungen, Werkzeugstatus, Profile, `ctx`, `combined`) |
 | `GET /api/lib` | Vorschlagslisten pro Feld |
-| `GET /api/combined` | der Song des Modus `onesong` |
+| `GET /api/combined` | der Song des Modus `onesong` (Feld `edited` = angepasst) |
+| `PUT /api/combined` | angepassten Song des Modus `onesong` speichern (`song`), liefert Warnungen und Duplikat-Flag |
+| `DELETE /api/combined` | Anpassung verwerfen, Song wieder aus den Dateien berechnen |
 | `POST /api/settings` | Einstellungen speichern (nur bekannte Schlüssel) |
 | `POST /api/db/scan` | Datenbanken neu suchen |
 | `POST /api/db/select` | Datenbank wählen, kopieren, lesen, `last_db` speichern |
@@ -451,6 +454,8 @@ Arrangeure werden nur übernommen, wenn sie im OCR-Text direkt hinter oder unter
 
 Basis ist der erste Song der ersten Datei. Für `composers, artists, setlists, collections, customgroups, sourcetypes, genres, keywords` wird die Vereinigung aller Songs aller Dateien gebildet (ohne Dubletten, ohne Beachtung der Groß-/Kleinschreibung). Für `albums, keys, signatures, custom, tempos` gilt der Wert der Basis, sonst der erste vorhandene. `pages` ist `1-N` über die Summe aller Seiten.
 
+Hat der Nutzer den Song im Ergebnis-Block angepasst, liegt seine Fassung in `STATE["combined_edit"]` und ersetzt die Berechnung vollständig (nur `pages` wird weiter berechnet). `PUT /api/combined` bumpt absichtlich nicht (wie `PUT /api/item/{id}/songs`). „Zurücksetzen / neuer Lauf“ und `DELETE /api/combined` setzen den Wert auf `None`.
+
 ---
 
 ## 13. Entscheidungen und Begründungen
@@ -519,7 +524,6 @@ Basis ist der erste Song der ersten Datei. Für `composers, artists, setlists, c
 - Mehrfachwerte in Auswahlfeldern vervollständigt der Browser nur für den ganzen Feldinhalt, nicht pro Wert.
 - Vorschlagslisten sind auf 500 Werte begrenzt.
 - OCR-Fortschritt ist nicht messbar (Balken zeigen Aktivität, keinen Prozentwert).
-- Der Modus `onesong` bearbeitet den Song in der Tabelle der ersten Datei. Ein eigener Editor für den zusammengefassten Song fehlt.
 - Die Songerkennung „ein oder mehrere“ ist einfach: ein Inhaltsverzeichnis mit mindestens zwei Einträgen ergibt mehrere Songs, sonst einer.
 - Nicht umgesetzt: BlechWiki, IMSLP, Wikipedia, Websuche, Profil-Editor, Werkzeug B.
 
@@ -549,5 +553,6 @@ Basis ist der erste Song der ersten Datei. Für `composers, artists, setlists, c
 | Patch 3 | Titel aus Dateiname und Schriftgröße, Metadaten in Einzel-PDFs, Übersicht aller Stücke, Spalte Setlisten nach Künstler. |
 | Patch 4 | `pypdf`-Anzeige, Prüfung der geschriebenen Metadaten, sichtbare Warnungen, Start-Knopf „Start“, `check_meta.py`. |
 | Patch 5 | Letzte Datenbank merken, Profile „DHBW“ und „Bläserkreis“, Feld Typen (`sourcetypes`), OCR-Version als Ausgabe, Komponist aus der Position unter dem Titel. |
-| Patch 6 | „Für alle“ nach unten, Modus „Ein Song aus PDFs“, Arrangeur-Prüfung gegen den OCR-Text. |
+| Patch 6 | „Für alle“ nach unten, Modus „Ein Song aus PDFs“ (heute „Ein Song aus mehreren PDFs“), Arrangeur-Prüfung gegen den OCR-Text. |
 | Patch 7 | Dateiname aus dem ersten Song, Ergebnis-Zeile, Lauf-Einstellungen oberhalb von Start, diese Dokumentation. |
+| Dezember 2026 | Modus umbenannt in „Ein Song aus mehreren PDFs“, Ergebnis-Tabelle des Modus editierbar (`PUT`/`DELETE /api/combined`). |

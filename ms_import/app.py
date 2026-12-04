@@ -38,7 +38,8 @@ TEXTS = {}  # item-id -> Liste Seitentexte
 LIB = dbread.empty_library("Noch nicht geladen")
 STATE = {"ver": 0, "libver": 0, "items": [], "merge": False, "merge_name": "", "mode": "each",
          "db": {"selected": "", "msg": "", "dbs": []}, "done": [],
-         "ctx": {"note": "", "toc": "", "offset": 0}}
+         "ctx": {"note": "", "toc": "", "offset": 0},
+         "combined_edit": None}  # Modus onesong: vom Nutzer angepasster Song (None = aus den Dateien berechnet)
 
 
 def load_json(p, default):
@@ -739,17 +740,26 @@ def write_pdf_meta(src, dst, s):
         raise RuntimeError("Titel nach dem Schreiben nicht lesbar")
 
 
+COMBINED_KEYS = ["title"] + LIST_FIELDS
+
+
 def combined_song():
-    # Modus "Ein Song aus PDFs": Basis ist der erste Song der ersten Datei, Listenwerte aller Dateien werden ergaenzt
-    songs = [s for it in STATE["items"] for s in it["songs"]]
-    base = songs[0] if songs else new_song()
-    out = new_song(title=base["title"], conf=base.get("conf"))
-    for f in LIST_FIELDS:
-        vals = [v for s in songs for v in split_vals(s.get(f))]
-        if f in ("composers", "artists", "setlists", "collections", "customgroups", "sourcetypes", "genres", "keywords"):
-            out[f] = join_vals(vals)
-        else:
-            out[f] = base.get(f, "") or (vals[0] if vals else "")
+    # Modus "Ein Song aus mehreren PDFs": Basis ist der erste Song der ersten Datei, Listenwerte aller Dateien
+    # werden ergaenzt. Hat der Nutzer den Song angepasst (combined_edit), gilt seine Fassung.
+    edit = STATE.get("combined_edit")
+    if edit is not None:
+        out = new_song(**{k: edit.get(k, "") for k in COMBINED_KEYS})
+        out["edited"] = True
+    else:
+        songs = [s for it in STATE["items"] for s in it["songs"]]
+        base = songs[0] if songs else new_song()
+        out = new_song(title=base["title"], conf=base.get("conf"), edited=False)
+        for f in LIST_FIELDS:
+            vals = [v for s in songs for v in split_vals(s.get(f))]
+            if f in ("composers", "artists", "setlists", "collections", "customgroups", "sourcetypes", "genres", "keywords"):
+                out[f] = join_vals(vals)
+            else:
+                out[f] = base.get(f, "") or (vals[0] if vals else "")
     out["pages"] = "1-%d" % sum(it["npages"] for it in STATE["items"])
     return check_song(out, "")
 
@@ -841,6 +851,23 @@ def state():
 @app.get("/api/combined")
 def combined():
     return combined_song() if STATE["items"] else None
+
+
+@app.put("/api/combined")
+def put_combined(body: dict):
+    # Speichert die Anpassung des zusammengefassten Songs. Kein bump(), damit laufende Eingaben bleiben.
+    s = body.get("song") or {}
+    STATE["combined_edit"] = {k: str(s.get(k) or "") for k in COMBINED_KEYS}
+    c = combined_song()
+    return {"warn": c["warn"], "dup": c["dup"], "title": c["title"]}
+
+
+@app.delete("/api/combined")
+def reset_combined():
+    # Verwirft die Anpassung; der Song wird wieder aus den Dateien berechnet
+    STATE["combined_edit"] = None
+    bump()
+    return {"ok": True}
 
 
 @app.get("/api/lib")
@@ -1051,6 +1078,7 @@ def run_reset():
     STATE["merge"], STATE["merge_name"] = False, ""
     STATE["ctx"].update({"note": "", "toc": "", "offset": 0})
     STATE["mode"] = "each"
+    STATE["combined_edit"] = None
     TEXTS.clear()
     load_db(STATE["db"]["selected"])  # frische Kopie fuer den naechsten Lauf
     bump()
