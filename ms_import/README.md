@@ -121,7 +121,9 @@ mobile_sheets/
    - Mehrfachwerte mit `|` trennen (zum Beispiel `Lammel, Helmut|Bicheler, Urs`).
    - `+` fügt einen Song hinzu, `–` löscht ihn.
    - Das ⇉ in der Spaltenüberschrift übernimmt den Wert der ersten Zeile für alle Songs (ergänzend).
-   - Pro PDF gibt es „Songs: automatisch / ein Song / mehrere Songs“, „Neu analysieren“ und „Entfernen“. ↑ ↓ bestimmen die Reihenfolge (wichtig beim Zusammenfügen).
+   - Pro PDF gibt es „Songs: automatisch / ein Song / mehrere Songs / ganzes Heft (BlechWiki)“, „Neu analysieren“ und „Entfernen“.
+   - **Ganzes Heft:** für eine PDF, die ein komplettes Heft enthält. Das Heft wird aus dem Dateinamen geraten; im Feld „Heft“ lässt es sich suchen und ändern (ohne Umlaute tippen, siehe 12.9). Alle Stücke des Hefts aus BlechWiki werden den Seiten zugeordnet, mit Komponisten, Besetzung und Heft als Album. Die blaue Zeile nennt, wie viele Stücke zugeordnet wurden und welche fehlen. Im Modus „automatisch“ erscheint dort ein Hinweis, wenn eine PDF mit vielen Seiten nach einem BlechWiki-Heft aussieht.
+   - ↑ ↓ bestimmen die Reihenfolge (wichtig beim Zusammenfügen).
    - Orange Zeilen sind Duplikate in der Datenbank. Das blockiert den Export nicht.
 6. **Für alle Songs ergänzen** (unten): wählt ein Feld und fügt einen Wert in jedem Song hinzu. Überschreibt nichts. Daneben **Profile**: „Auf alle anwenden“ ergänzt mehrere Felder gleichzeitig.
 7. **Lauf-Einstellungen:** Modus wählen (Kapitel 4), bei verbundenen PDFs optional den Dateinamen.
@@ -342,7 +344,9 @@ LOCK, POOL # RLock, ThreadPoolExecutor(max_workers=2)
 | `ocr` | str | Ergebnis der OCR-Entscheidung |
 | `how` | str | „KI“ oder „Heuristik (…)“ |
 | `detected` | str | „ein Song“ oder „mehrere“ |
-| `mode` | str | `auto`, `single`, `multi` |
+| `mode` | str | `auto`, `single`, `multi`, `book` (ganzes Heft) |
+| `book`, `book_name` | str | Modus `book`: Kennung und Name des BlechWiki-Hefts (leer = aus dem Dateinamen raten) |
+| `info` | str | Hinweiszeile der Analyse (Heft-Zuordnung, Heft-Vorschlag) |
 | `ctx` | dict | **dieselbe Instanz wie `STATE["ctx"]`** (siehe 14) |
 | `songs` | list | Songs (10.3) |
 | `textpdf` | str | Pfad der OCR-Version, leer ohne OCR (nicht an die Oberfläche gesendet) |
@@ -390,6 +394,7 @@ Alles unter `http://127.0.0.1:8765`. JSON, keine Authentifizierung (nur lokal).
 | `GET /api/ping` | Erkennung durch `launcher.pyw` (`{"app": "ms_import"}`) |
 | `GET /api/state` | gesamter Zustand (Items, Einstellungen, Werkzeugstatus, Profile, `ctx`, `combined`) |
 | `GET /api/lib` | Vorschlagslisten pro Feld |
+| `GET /api/blechwiki/books?q=` | Heftsuche in BlechWiki (`id`, `name`, `ok` = abrufbar) |
 | `GET /api/combined` | der Song des Modus `onesong` (Feld `edited` = angepasst) |
 | `PUT /api/combined` | angepassten Song des Modus `onesong` speichern (`song`), liefert Warnungen und Duplikat-Flag |
 | `DELETE /api/combined` | Anpassung verwerfen, Song wieder aus den Dateien berechnen |
@@ -444,7 +449,7 @@ Jede Stufe ist optional. Jeder Fehler einer höheren Stufe führt zur niedrigere
 - **Inhaltsverzeichnis mit Seitenzahlen** und genau einer PDF: Songs mit Bereich bis zur nächsten Startseite. Die Seitenverschiebung wird addiert.
 - **Inhaltsverzeichnis nur mit Titeln:** Jeder Titel wird per `best_page_for` (unscharf, Reihenfolge erzwungen) im Text gesucht. Nicht gefundene Titel werden bei genau einer PDF als Songs ohne Seiten angehängt (Konfidenz 0,3), bei mehreren PDFs ignoriert.
 - **Album:** Der bereinigte Dateiname (Heftname) kommt in `albums`.
-- Ohne Verzeichnis gilt „ein Song“ (12.2).
+- Ohne Verzeichnis gilt „ein Song“ (12.2). Für komplette Hefte gibt es den Modus „ganzes Heft“ (12.10).
 - Der Modus „ein Song“ eines Eintrags fasst Mehrfach-Ergebnisse zusammen (`collapse_single`), „mehrere“ erzwingt nichts.
 
 ### 12.5 Arrangeur-Regel
@@ -484,6 +489,18 @@ BlechWiki (www.blechwiki.de) hat keine offizielle Schnittstelle. Genutzt werden 
 **Eigenheit von BlechWiki:** Jede Anfrage mit Umlaut oder ß endet mit Serverfehler 500, in jeder Kodierung. Gesucht wird deshalb mit der längsten umlautfreien Wortfolge (`search_term`), abgeglichen wird lokal. Detailseiten von Titeln oder Heften mit Umlaut in der Kennung sind nicht abrufbar; dann bleibt nur der jeweils andere Weg.
 
 **Netz:** Zeitlimit 8 s, Antworten 30 Tage im Zwischenspeicher `work/blechwiki_cache.json`. Nach einem Netzfehler wird 60 s lang nicht neu versucht. Fehler brechen die Analyse nie ab. Abschaltbar mit `use_blechwiki`.
+
+### 12.10 Ganzes Heft (`heft_songs`, Modus `book`)
+
+Für PDFs, die ein komplettes Heft enthalten. KI und Heuristik werden übersprungen, die Inhaltsliste des Hefts aus BlechWiki ist die Grundlage.
+
+1. **Heft:** gewählt (`item["book"]`) oder aus dem Dateinamen geraten (`guess_book`, Ähnlichkeit ≥ 0,6). Hefte mit Umlaut in der Kennung liefert BlechWiki nicht aus.
+2. **Textsuche:** Die Stücke werden nach Nummer sortiert und der Reihe nach mit `best_page_for` gesucht (Reihenfolge erzwungen).
+3. **Verschiebung:** Passt bei mindestens der Hälfte der gefundenen Stücke (mindestens zwei) „Seite = Nr. + d“ mit demselben d, gilt die Nummer als Seitenangabe. Dann bekommen nicht gefundene Stücke ihre Seite aus der Nummer (Konfidenz 0,6, Hinweis), und gleiche Titel mehrerer Sätze landen auf der Seite ihrer Nummer statt zweimal auf derselben. Bei Liednummern (EG) passt kein d; dann zählt nur die Textsuche.
+4. **Seitenbereiche:** Ein Stück reicht bis vor den nächsten Beginn, das letzte bis zum Ende. Mehrere Stücke auf einer Seite bekommen dieselbe Seite.
+5. **Felder:** Titel, Komponisten, Besetzung (`custom`) und Heft (`albums`) aus BlechWiki; Nr. und Vorzeichen im Hinweis. Nicht zugeordnete Stücke stehen in `item["info"]` und werden nicht als Songs angelegt.
+
+Schlägt der Modus fehl (kein Heft, nicht erreichbar, kein Titel im Text), läuft die normale Analyse mit Hinweis in `how`.
 
 ---
 
@@ -571,7 +588,7 @@ BlechWiki (www.blechwiki.de) hat keine offizielle Schnittstelle. Genutzt werden 
 7. Wo muss der Ausgabeordner liegen, damit MobileSheets importierte PDFs findet (Speicherort)?
 
 **Ausblick (nach Priorität)**
-1. BlechWiki ausbauen: Heftinhalt als Inhaltsverzeichnis für PDFs mit mehreren Stücken. Danach IMSLP für Orchestermusik.
+1. Modus „ganzes Heft“ an echten Heft-Scans prüfen (Trefferquote der Titelsuche nach OCR). Danach IMSLP für Orchestermusik.
 2. Messung der Trefferquote an einem Testsatz (Ziel: etwa 85 % der Felder Titel und Komponist ohne Korrektur).
 3. Profil-Editor und Speichern des Laufs.
 4. Werkzeug B zur Bereinigung des Bestands (Namensform, Dubletten).
@@ -589,7 +606,7 @@ BlechWiki (www.blechwiki.de) hat keine offizielle Schnittstelle. Genutzt werden 
 | Patch 5 | Letzte Datenbank merken, Profile „DHBW“ und „Bläserkreis“, Feld Typen (`sourcetypes`), OCR-Version als Ausgabe, Komponist aus der Position unter dem Titel. |
 | Patch 6 | „Für alle“ nach unten, Modus „Ein Song aus PDFs“ (heute „Ein Song aus mehreren PDFs“), Arrangeur-Prüfung gegen den OCR-Text. |
 | Patch 7 | Dateiname aus dem ersten Song, Ergebnis-Zeile, Lauf-Einstellungen oberhalb von Start, diese Dokumentation. |
-| Dezember 2026 | BlechWiki-Anbindung (`blechwiki.py`): Besetzung, Heft-Nr., fehlende Komponisten. Einstellung `use_blechwiki`. Unterprozesse ohne Konsolenfenster. |
+| Dezember 2026 | BlechWiki-Anbindung (`blechwiki.py`): Besetzung, Heft-Nr., fehlende Komponisten. Einstellung `use_blechwiki`. Modus „ganzes Heft“ (`heft_songs`). Unterprozesse ohne Konsolenfenster. |
 | Dezember 2026 | Korrekturen aus der Code-Analyse (Upload-Reihenfolge, Konfidenz, KI ohne Werkzeuge, Sperren, `lifespan`, Grundtests). |
 | Dezember 2026 | Start ohne Konsole als App-Fenster (`launcher.pyw`), Verknüpfungen, Programmsymbol, `/api/ping`. |
 | Dezember 2026 | Modus umbenannt in „Ein Song aus mehreren PDFs“, Ergebnis-Tabelle des Modus editierbar (`PUT`/`DELETE /api/combined`). |

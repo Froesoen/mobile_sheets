@@ -635,27 +635,154 @@ def enrich_blechwiki(item, songs):
     return f"BlechWiki {found}/{len(songs)}"
 
 
+def guess_book(item):
+    """Bestes BlechWiki-Heft zum Dateinamen: (Kennung, Name, Aehnlichkeit) oder None.
+
+    Hefte mit Umlaut in der Kennung liefert BlechWiki nicht aus; sie werden uebergangen.
+    """
+    stem = clean_stem(item["name"])
+    if not stem:
+        return None
+    cands = [(blechwiki.sim(name, stem), bid, name) for bid, name in blechwiki.search_books(stem)
+             if not blechwiki.UMLAUT.search(bid)]
+    if not cands:
+        return None
+    s, bid, name = max(cands)
+    return bid, name, s
+
+
+def _nr(e):
+    m = re.match(r"\d+", e.get("nr") or "")
+    return int(m.group()) if m else None
+
+
+def heft_songs(item, texts):
+    """Modus "ganzes Heft": Stuecke aus der BlechWiki-Inhaltsliste den PDF-Seiten zuordnen.
+
+    1. Jeder Titel wird der Reihe nach im Text gesucht (best_page_for, Reihenfolge erzwungen).
+    2. Passen die Heftnummern der gefundenen Stuecke ueberwiegend mit gleicher Verschiebung zu den
+       Seiten, bekommen nicht gefundene Stuecke ihre Seite aus der Nummer.
+    3. Ein Stueck reicht bis vor den naechsten Beginn. Nicht zuordenbare Stuecke stehen in item["info"].
+    """
+    n = len(texts)
+    if not item.get("book"):
+        g = guess_book(item)
+        if not g or g[2] < 0.6:
+            raise ValueError("kein passendes Heft gefunden, bitte Heft ausw\u00e4hlen")
+        item["book"], item["book_name"] = g[0], g[1]
+    got = blechwiki.book_entries(item["book"])
+    if not got:
+        raise ValueError("Heft in BlechWiki nicht abrufbar")
+    name, entries = got
+    item["book_name"] = name
+    entries = sorted(entries, key=lambda e: (_nr(e) is None, _nr(e) or 0))
+    placed, pos = [], 0
+    for e in entries:
+        pi, _r = best_page_for(e["title"], texts, pos)
+        if pi is not None:
+            pos = pi
+        placed.append((e, pi))
+    diffs = {}
+    for e, pi in placed:
+        if pi is not None and _nr(e) is not None:
+            d = pi + 1 - _nr(e)
+            diffs[d] = diffs.get(d, 0) + 1
+    found = sum(1 for _, pi in placed if pi is not None)
+    shift = None
+    if diffs:
+        d, c = max(diffs.items(), key=lambda kv: kv[1])
+        if c >= max(2, found // 2):
+            shift = d
+    if shift is not None:
+        # Gleiche Titel (mehrere Saetze) findet die Textsuche auf derselben Seite: steht der Titel auf der
+        # Seite, die zur Nummer gehoert, gilt diese.
+        # Liegt ein Satz auf derselben Seite wie ein frueherer mit gleichem Titel, gilt ebenfalls die Nummer.
+        seen = set()
+        for i, (e, pi) in enumerate(placed):
+            q = _nr(e) + shift - 1 if _nr(e) is not None else None
+            if q is not None and 0 <= q < n and pi != q:
+                if best_page_for(e["title"], texts[q:q + 1])[0] is not None:
+                    pi = q
+                elif (norm(e["title"]), pi) in seen:
+                    e, pi = dict(e, derived=True), q
+                placed[i] = (e, pi)
+            seen.add((norm(e["title"]), pi))
+    songs, missing = [], []
+    for e, pi in placed:
+        note = [f"BlechWiki: {name}, Nr. {e['nr']}" + (f", Vorzeichen {e['key']}" if e["key"] else "")]
+        conf = 0.6 if e.get("derived") else 0.9
+        if e.get("derived"):
+            note.append("Seite aus der Nummer im Heft abgeleitet")
+        if pi is None and shift is not None and _nr(e) is not None and 1 <= _nr(e) + shift <= n:
+            pi, conf = _nr(e) + shift - 1, 0.6
+            note.append("Seite aus der Nummer im Heft abgeleitet")
+        if pi is None:
+            missing.append(e["title"])
+            continue
+        songs.append((pi, new_song(title=e["title"], composers=join_vals(e["composers"]), custom=e["scoring"],
+                                   albums=name, conf=conf, note=note)))
+    if not songs:
+        raise ValueError(f"keine Titel aus \u00bb{name}\u00ab im PDF-Text gefunden")
+    songs.sort(key=lambda x: x[0])
+    starts = [pi for pi, _ in songs]
+    for k, (pi, s) in enumerate(songs):
+        nxt = next((q for q in starts[k + 1:] if q > pi), None)
+        end = nxt if nxt is not None else n
+        s["pages"] = fmt_pages([(pi + 1, max(pi + 1, end))])
+    info = f"Heft \u00bb{name}\u00ab: {len(songs)} von {len(entries)} St\u00fccken zugeordnet"
+    if shift is not None:
+        info += f" (Seite = Nr. {shift:+d})" if shift else " (Seite = Nr.)"
+    if missing:
+        info += "; nicht gefunden: " + ", ".join(missing[:8]) + (" \u2026" if len(missing) > 8 else "")
+    item["info"] = info
+    return [s for _, s in songs]
+
+
+def heft_hint(item):
+    # Im Modus "automatisch": viele Seiten und Dateiname passt zu einem BlechWiki-Heft -> Hinweis
+    if not SETTINGS.get("use_blechwiki", True) or item["npages"] < 6:
+        return
+    try:
+        g = guess_book(item)
+    except Exception:  # noqa: BLE001
+        return
+    if g and g[2] >= 0.8:
+        item["info"] = (f"Sieht aus wie das Heft \u00bb{g[1]}\u00ab aus BlechWiki. "
+                        "Songs: \u00bbganzes Heft\u00ab w\u00e4hlen, um alle St\u00fccke zuzuordnen.")
+
+
 def analyze(item):
     texts = TEXTS.get(item["id"], [])
     n = item["npages"]
     mode = item["mode"]
+    item["info"] = ""
     songs, how = None, "Heuristik"
-    if SETTINGS["use_ai"]:
+    if mode == "book":
         try:
-            songs = ai_extract(item, texts, mode)
-            how = "KI" if songs else "Heuristik (claude fehlt)"
+            songs, how = heft_songs(item, texts), "Heft (BlechWiki)"
+        except blechwiki.Offline:
+            how = "Heuristik (BlechWiki nicht erreichbar)"
+        except Exception as e:  # noqa: BLE001
+            how = f"Heuristik (Heft: {str(e)[:120]})"
+    if songs is None and SETTINGS["use_ai"]:
+        try:
+            songs = ai_extract(item, texts, "multi" if mode == "book" else mode)
+            how = "KI" if songs else (how if how != "Heuristik" else "Heuristik (claude fehlt)")
         except Exception as e:  # noqa: BLE001
             how = f"Heuristik (KI-Fehler: {str(e)[:120]})"
             songs = None
     if not songs:
         songs = heuristic(item, texts)
-    for s in songs:
-        filter_arrangers(s, texts)
-    if mode == "single" and len(songs) > 1:
-        songs = collapse_single(songs, item, n)
-    bw = enrich_blechwiki(item, songs)
-    if bw:
-        how += " · " + bw
+    if mode != "book" or how != "Heft (BlechWiki)":
+        for s in songs:
+            filter_arrangers(s, texts)
+        if mode == "single" and len(songs) > 1:
+            songs = collapse_single(songs, item, n)
+        bw = enrich_blechwiki(item, songs)
+        if bw:
+            how += " \u00b7 " + bw
+        if mode == "auto" and len(songs) <= 1:
+            heft_hint(item)
     for s in songs:
         if not s["pages"] and len(songs) == 1:
             s["pages"] = f"1-{n}"
@@ -956,6 +1083,16 @@ def reset_combined():
     return {"ok": True}
 
 
+@app.get("/api/blechwiki/books")
+def bw_books(q: str = ""):
+    # Heftsuche fuer den Modus "ganzes Heft"; ok=False: Kennung mit Umlaut, von BlechWiki nicht abrufbar
+    try:
+        res = blechwiki.search_books(q)
+    except blechwiki.Offline:
+        raise HTTPException(503, "BlechWiki nicht erreichbar")
+    return [{"id": b, "name": n, "ok": not blechwiki.UMLAUT.search(b)} for b, n in res[:50]]
+
+
 @app.get("/api/lib")
 def lib():
     return {f: [n for n, _ in v] for f, v in LIB["lists"].items()}
@@ -1004,7 +1141,8 @@ async def upload(files: list[UploadFile] = File(...)):
             dst.unlink(missing_ok=True)
             continue
         it = {"id": iid, "name": f.filename, "path": str(dst), "npages": n, "status": "wartet", "msg": "",
-              "ocr": "", "how": "", "detected": "", "mode": "auto", "textpdf": "",
+              "ocr": "", "how": "", "detected": "", "mode": "auto", "textpdf": "", "info": "",
+              "book": "", "book_name": "",
               "ctx": STATE["ctx"], "songs": []}
         new.append(it)
     with LOCK:
@@ -1034,6 +1172,8 @@ def put_ctx(iid: str, body: dict):
     it["ctx"].update({k: body[k] for k in ("note", "toc", "offset") if k in body})
     if "mode" in body:
         it["mode"] = body["mode"]
+    if "book" in body:  # Modus "ganzes Heft": gewaehltes BlechWiki-Heft
+        it["book"], it["book_name"] = str(body["book"] or ""), str(body.get("book_name") or "")
     return {"ok": True}
 
 

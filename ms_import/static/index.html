@@ -116,9 +116,11 @@ function itemHtml(it,idx){const busy=["wartet","ocr","analyse"].includes(it.stat
   <span class="name">${esc(it.name)}</span><span>${it.npages} S.</span>${busy?'<span class="spin"></span> <span class="pb busy" style="width:140px"><i style="width:100%"></i></span> ':''}<span class="st ${it.status}">${({wartet:"wartet",ocr:"OCR läuft …",analyse:"Analyse läuft …",bereit:"bereit",fehler:"Fehler"})[it.status]||it.status}</span>
   <span style="color:#6b7280">${esc(it.ocr)} ${it.how?'· '+esc(it.how):''} ${it.detected?'· erkannt: '+esc(it.detected):''}</span>
   <span style="flex:1"></span>
-  Songs: <select onchange="setMode('${it.id}',this.value)">${[["auto","automatisch"],["single","ein Song"],["multi","mehrere Songs"]].map(([v,t])=>`<option value="${v}" ${it.mode==v?'selected':''}>${t}</option>`).join("")}</select>
+  Songs: <select onchange="setMode('${it.id}',this.value)">${[["auto","automatisch"],["single","ein Song"],["multi","mehrere Songs"],["book","ganzes Heft (BlechWiki)"]].map(([v,t])=>`<option value="${v}" ${it.mode==v?'selected':''}>${t}</option>`).join("")}</select>
+  ${it.mode=="book"?`Heft: <input id="bk-${it.id}" list="bkl-${it.id}" value="${esc(it.book_name||"")}" placeholder="Heft suchen (ohne Umlaute)" style="width:230px" oninput="bookSearch('${it.id}',this.value)" onchange="setBook('${it.id}',this.value)"><datalist id="bkl-${it.id}"></datalist>`:""}
   <button onclick="reanalyze('${it.id}')">Neu analysieren</button> <button onclick="delItem('${it.id}')">Entfernen</button></div>
   ${it.msg?`<div class="bad" style="padding:4px 12px">${esc(it.msg)}</div>`:""}
+  ${it.info?`<div style="padding:4px 12px;color:#1d4ed8">${esc(it.info)}</div>`:""}
   
   <div class="tablewrap"><table><thead><tr><th></th><th>Titel*</th><th>Seiten*</th>
    ${F.map(f=>`<th>${L[f]} <button class="mini" title="Wert der ersten Zeile für alle Songs übernehmen" onclick="copyFirst('${f}')">⇉</button></th>`).join("")}<th>Hinweise</th></tr></thead>
@@ -134,6 +136,14 @@ async function delSong(id,k){item(id).songs.splice(k,1);await save(id);ver=-1;po
 async function addSong(id){const s={title:"",pages:"",conf:null,warn:[],dup:false};F.forEach(f=>s[f]="");item(id).songs.push(s);await save(id);renderItems()}
 async function ctx(id,k,v){item(id).ctx[k]=v;await api(`/api/item/${id}/ctx`,"PUT",{[k]:v})}
 async function setMode(id,m){item(id).mode=m;await api(`/api/item/${id}/ctx`,"PUT",{mode:m});reanalyze(id)}
+const BK={};let bkT=null;
+function bookSearch(id,q){clearTimeout(bkT);if(q.trim().length<3)return;
+ bkT=setTimeout(async()=>{try{const r=await api("/api/blechwiki/books?q="+encodeURIComponent(q));BK[id]=r;const d=$("bkl-"+id);
+  if(d)d.innerHTML=r.map(b=>`<option value="${esc(b.name)}">${b.ok?"":"nicht abrufbar (Umlaut-Fehler bei BlechWiki)"}</option>`).join("")}catch(e){$("msg").textContent="Fehler: "+e.message}},300)}
+async function setBook(id,name){const b=(BK[id]||[]).find(x=>x.name==name);
+ if(!b){if(name.trim())alert("Bitte ein Heft aus der Vorschlagsliste wählen.");return}
+ if(!b.ok){alert("Dieses Heft liefert BlechWiki wegen eines Umlauts in seiner Kennung nicht aus.");return}
+ item(id).book_name=b.name;await api(`/api/item/${id}/ctx`,"PUT",{book:b.id,book_name:b.name});reanalyze(id)}
 async function reanalyze(id){await api(`/api/item/${id}/reanalyze`,"POST");poll()}
 async function delItem(id){await api(`/api/item/${id}`,"DELETE");poll()}
 async function mv(id,d){await api("/api/move","POST",{id,dir:d});poll()}
