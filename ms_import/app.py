@@ -517,8 +517,11 @@ OCR-Text:
     data = extract_json(body if isinstance(body, str) else json.dumps(body))
     out = []
     for s in data.get("songs", []):
-        song = new_song(title=str(s.get("title", "")).strip(), pages=str(s.get("pages", "")).strip(),
-                        conf=float(s.get("confidence", 0.5) or 0.5))
+        try:  # 0 ist eine gueltige Konfidenz und darf nicht zu 0.5 werden
+            conf = min(1.0, max(0.0, float(s.get("confidence"))))
+        except (TypeError, ValueError):
+            conf = 0.5
+        song = new_song(title=str(s.get("title", "")).strip(), pages=str(s.get("pages", "")).strip(), conf=conf)
         for f in LIST_FIELDS:
             if f in s and s[f]:
                 song[f] = "|".join(map(str, s[f])) if isinstance(s[f], list) else str(s[f])
