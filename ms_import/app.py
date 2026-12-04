@@ -902,6 +902,9 @@ def db_select(body: dict):
 
 @app.post("/api/upload")
 async def upload(files: list[UploadFile] = File(...)):
+    # Erst alle Eintraege anlegen, dann verarbeiten: heuristic() prueft len(STATE["items"]),
+    # um zu erkennen, ob mehrere PDFs im Lauf sind.
+    new = []
     for f in files:
         if not f.filename.lower().endswith(".pdf"):
             continue
@@ -917,8 +920,10 @@ async def upload(files: list[UploadFile] = File(...)):
         it = {"id": iid, "name": f.filename, "path": str(dst), "npages": n, "status": "wartet", "msg": "",
               "ocr": "", "how": "", "detected": "", "mode": "auto",
               "ctx": STATE["ctx"], "songs": []}
-        with LOCK:
-            STATE["items"].append(it)
+        new.append(it)
+    with LOCK:
+        STATE["items"].extend(new)
+    for it in new:
         POOL.submit(process, it)
     bump()
     return {"ok": True}
