@@ -65,18 +65,17 @@ Stand der Doku: nach Patch 7 (Dezember 2026). Das Zielbild mit Anforderungen und
 | Ghostscript | von OCRmyPDF benötigt | |
 | Claude Code (`claude`) | optionale KI | Muss im `PATH` liegen, Anmeldung per Abo. |
 
-Die Python-Pakete stehen in `ms_import/requirements.txt`: `fastapi`, `uvicorn`, `python-multipart`, `pymupdf`, `ocrmypdf`, `pypdf`. `start.bat` installiert sie bei jedem Start.
+Die Python-Pakete stehen in `ms_import/requirements.txt`: `fastapi`, `uvicorn`, `python-multipart`, `pymupdf`, `ocrmypdf`, `pypdf`. Der Start installiert fehlende Pakete automatisch.
 
 ### Start
 
-1. `ms_import/start.bat` ausführen (Doppelklick). Alternativ in `ms_import/`:
-   ```
-   pip install -r requirements.txt
-   python -m uvicorn app:app --host 127.0.0.1 --port 8765
-   ```
-2. Browser auf `http://localhost:8765`. Ist der Server noch nicht bereit, die Seite neu laden.
-3. Die Statuszeile oben zeigt, welche Werkzeuge gefunden wurden (Tesseract, Ghostscript, Claude, pypdf) und woher die Bibliothek stammt (`db`, `csv`, `none`).
-4. Unter **Einstellungen** den Ausgabeordner wählen (Knopf „Wählen…“ öffnet einen Windows-Dialog auf dem Rechner).
+1. **Einmalig:** Verknüpfungen anlegen mit `pythonw ms_import\launcher.pyw --verknuepfung`. Danach gibt es „MobileSheets-Import“ auf dem Desktop und im Startmenü.
+2. **Starten:** Verknüpfung öffnen (alternativ Doppelklick auf `launcher.pyw` oder `start.bat`). Das Programm öffnet ein eigenes Fenster ohne Tabs und Adresszeile. Eine Konsole bleibt nicht offen.
+3. **Beenden:** Fenster schließen. Der Hintergrunddienst endet mit dem letzten Fenster.
+4. Ein zweiter Start, während das Programm läuft, öffnet nur ein weiteres Fenster.
+5. **Fehlersuche:** `start_konsole.bat` startet wie früher mit sichtbarer Konsole und normalem Browser. Meldungen des normalen Starts stehen in `work/server.log`.
+6. Die Statuszeile oben zeigt, welche Werkzeuge gefunden wurden (Tesseract, Ghostscript, Claude, pypdf) und woher die Bibliothek stammt (`db`, `csv`, `none`).
+7. Unter **Einstellungen** den Ausgabeordner wählen (Knopf „Wählen…“ öffnet einen Windows-Dialog auf dem Rechner).
 
 > **Wichtig:** Der Ausgabeordner sollte keine Leerzeichen im Pfad haben. Mit Leerzeichen fand MobileSheets die importierte PDF nicht. Die Option „Leerzeichen in Dateinamen durch _ ersetzen“ betrifft nur Dateinamen, nicht den Ordnerpfad.
 
@@ -92,13 +91,19 @@ mobile_sheets/
     ├── dbread.py           Lesezugriff auf die Datenbankkopie
     ├── profiles.json       Profile (Standardbelegungen)
     ├── requirements.txt
-    ├── start.bat
+    ├── launcher.pyw        Start ohne Konsole: Server im Hintergrund, App-Fenster, Verknüpfungen
+    ├── start.bat           ruft launcher.pyw auf
+    ├── start_konsole.bat   Start mit Konsole (Fehlersuche)
+    ├── tests/              Grundtests (unittest)
     ├── static/index.html   gesamte Oberfläche (HTML, CSS, JavaScript)
+    ├── static/icon.*       Programmsymbol (Fenster, Verknüpfung)
     ├── settings.json       entsteht beim Speichern der Einstellungen (nicht im Git)
     └── work/               entsteht beim Betrieb (nicht im Git)
         ├── uploads/        hochgeladene PDFs
         ├── ocr/            OCR-Versionen
-        └── db/             Kopie der MobileSheets-Datenbank (lib.db)
+        ├── db/             Kopie der MobileSheets-Datenbank (lib.db)
+        ├── browser-profile/ eigenes Browserprofil des App-Fensters
+        └── server.log      Meldungen des Starts ohne Konsole
 ```
 
 ---
@@ -246,7 +251,8 @@ Hinweis zu `ocr_output`: `--force-ocr` rastert die Seiten neu. Größe und Bildq
 
 | Symptom | Ursache und Abhilfe |
 |---|---|
-| Browser findet den Server nicht | Der Browser öffnete vor dem Serverstart. Seite neu laden. |
+| Fenster öffnet sich nicht | `work/server.log` lesen. Zur Fehlersuche `start_konsole.bat` verwenden. |
+| Programm läuft nach dem Schließen weiter | Läuft noch ein App-Fenster (auch minimiert)? Ohne erkennbaren Browserprozess endet der Dienst nach 10 Minuten ohne Anfrage. |
 | „Tesseract: fehlt“ | Nicht installiert oder nicht im `PATH`. `tesseract --version` und `tesseract --list-langs` prüfen. `deu.traineddata` muss vorhanden sein. |
 | „pypdf: fehlt“ | `pip install pypdf` oder `start.bat` verwenden. Ohne `pypdf` fällt das Einbetten auf PDF + CSV zurück (Meldung unter dem Start-Knopf). |
 | Nur der Titel wird vorgeschlagen | Die PDF hat keinen Text und OCR schlug fehl. Graue Zeile neben dem Dateinamen lesen („OCR fehlgeschlagen: …“, „Heuristik (KI-Fehler: …)“). |
@@ -263,6 +269,9 @@ Hinweis zu `ocr_output`: `--force-ocr` rastert die Seiten neu. Größe und Bildq
 ### 9.1 Bausteine
 
 ```
+launcher.pyw (pythonw, ohne Konsole)
+   ├── startet uvicorn im selben Prozess
+   └── öffnet Edge/Chrome im App-Modus (--app, eigenes Profil) und wartet auf dessen Ende
 Browser (static/index.html, JavaScript, kein Framework)
    │  HTTP/JSON, Polling /api/state alle 1,5 s
    ▼
@@ -374,6 +383,8 @@ Alles unter `http://127.0.0.1:8765`. JSON, keine Authentifizierung (nur lokal).
 | Methode und Pfad | Zweck |
 |---|---|
 | `GET /` | liefert `static/index.html` |
+| `GET /favicon.ico` | Programmsymbol |
+| `GET /api/ping` | Erkennung durch `launcher.pyw` (`{"app": "ms_import"}`) |
 | `GET /api/state` | gesamter Zustand (Items, Einstellungen, Werkzeugstatus, Profile, `ctx`, `combined`) |
 | `GET /api/lib` | Vorschlagslisten pro Feld |
 | `GET /api/combined` | der Song des Modus `onesong` (Feld `edited` = angepasst) |
@@ -480,6 +491,7 @@ Hat der Nutzer den Song im Ergebnis-Block angepasst, liegt seine Fassung in `STA
 | Ein Modus pro Lauf | Einfachere Oberfläche. Ein weiterer Lauf ist jederzeit möglich. |
 | Lauf im Arbeitsspeicher | Einfachheit. Nutzer ist allein, Läufe sind kurz. |
 | Kein Frontend-Framework, eine HTML-Datei | Keine Build-Kette, einfache Weitergabe. |
+| Start über `launcher.pyw`, App-Fenster mit eigenem Browserprofil | Soll sich wie ein Desktop-Programm anfühlen: keine Konsole, keine Tabs, ein eigenes Symbol. Das eigene Profil erzwingt eine eigene Browserinstanz, deren Ende das Ende des Programms anzeigt. Rückfall ohne Edge/Chrome: Standardbrowser und Ende nach Leerlauf. |
 | OCR-Version als Ausgabe (Option) | Die Datei mit Textebene ist für Nutzer und Fehlersuche besser. Preis: neu gerasterte Seiten. |
 | Ordner- und Dateiauswahl über tkinter auf dem Server | Browser liefern aus Sicherheitsgründen keine vollständigen Pfade. Server und Browser laufen auf demselben Rechner. |
 | Gemeinsame Zusatzinfos für alle Dateien | Ein Inhaltsverzeichnis gehört meist zu einem Heft, nicht zu einer einzelnen Datei. |
@@ -555,4 +567,5 @@ Hat der Nutzer den Song im Ergebnis-Block angepasst, liegt seine Fassung in `STA
 | Patch 5 | Letzte Datenbank merken, Profile „DHBW“ und „Bläserkreis“, Feld Typen (`sourcetypes`), OCR-Version als Ausgabe, Komponist aus der Position unter dem Titel. |
 | Patch 6 | „Für alle“ nach unten, Modus „Ein Song aus PDFs“ (heute „Ein Song aus mehreren PDFs“), Arrangeur-Prüfung gegen den OCR-Text. |
 | Patch 7 | Dateiname aus dem ersten Song, Ergebnis-Zeile, Lauf-Einstellungen oberhalb von Start, diese Dokumentation. |
+| Dezember 2026 | Start ohne Konsole als App-Fenster (`launcher.pyw`), Verknüpfungen, Programmsymbol, `/api/ping`. |
 | Dezember 2026 | Modus umbenannt in „Ein Song aus mehreren PDFs“, Ergebnis-Tabelle des Modus editierbar (`PUT`/`DELETE /api/combined`). |
