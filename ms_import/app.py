@@ -1,6 +1,7 @@
 """ms_import - Werkzeug A: Import neuer Noten fuer MobileSheets (PDF + CSV)."""
 import copy, csv, difflib, json, os, re, shutil, subprocess, sys, threading, uuid
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 try:
@@ -825,12 +826,13 @@ def do_export():
 
 
 # ------------------------------------------------------------------------ API
-app = FastAPI(title="ms_import")
-
-
-@app.on_event("startup")
-def _startup():
+@asynccontextmanager
+async def lifespan(_app):
     startup_db()
+    yield
+
+
+app = FastAPI(title="ms_import", lifespan=lifespan)
 
 
 @app.get("/")
