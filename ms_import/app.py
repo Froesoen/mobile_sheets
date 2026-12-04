@@ -838,6 +838,11 @@ def state():
                 "profiles": load_json(BASE / "profiles.json", {}), "fields": LIST_FIELDS}
 
 
+@app.get("/api/combined")
+def combined():
+    return combined_song() if STATE["items"] else None
+
+
 @app.get("/api/lib")
 def lib():
     return {f: [n for n, _ in v] for f, v in LIB["lists"].items()}
