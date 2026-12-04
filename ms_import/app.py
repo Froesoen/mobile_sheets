@@ -19,9 +19,9 @@ for d in (UPLOADS, OCRDIR, DBDIR):
     d.mkdir(parents=True, exist_ok=True)
 
 LIST_FIELDS = ["composers", "artists", "albums", "genres", "keys", "signatures", "custom",
-               "tempos", "setlists", "collections", "customgroups", "keywords"]
+               "tempos", "setlists", "collections", "customgroups", "sourcetypes", "keywords"]
 CSV_COLUMNS = ["title", "albums", "artists", "genres", "composers", "keys", "signatures",
-               "custom", "tempos", "pages", "setlists", "collections", "customgroups", "keywords"]
+               "custom", "tempos", "pages", "setlists", "collections", "customgroups", "sourcetypes", "keywords"]
 
 DEFAULTS = {
     "output_dir": "", "localstate_dir": "", "lib_csv": "",
@@ -29,13 +29,14 @@ DEFAULTS = {
     "use_ai": True, "claude_cmd": "claude", "ai_timeout": 300, "csv_delimiter": ";",
     "filename_underscores": False,
     "embed_single": True, "pdf_meta_xmp": True, "pdf_multi_sep": ", ",
+    "ocr_output": True, "last_db": "",
 }
 
 LOCK = threading.RLock()
 POOL = ThreadPoolExecutor(max_workers=2)
 TEXTS = {}  # item-id -> Liste Seitentexte
 LIB = dbread.empty_library("Noch nicht geladen")
-STATE = {"ver": 0, "libver": 0, "items": [], "merge": False, "merge_name": "",
+STATE = {"ver": 0, "libver": 0, "items": [], "merge": False, "merge_name": "", "mode": "each",
          "db": {"selected": "", "msg": "", "dbs": []}, "done": [],
          "ctx": {"note": "", "toc": "", "offset": 0}}
 
@@ -101,6 +102,10 @@ def load_db(path):
 
 def startup_db():
     dbs = scan_dbs()
+    last = SETTINGS.get("last_db", "")
+    if last and any(d["path"] == last for d in dbs):
+        load_db(last)
+        return
     if len(dbs) == 1:
         load_db(dbs[0]["path"])
     elif len(dbs) > 1:
@@ -333,6 +338,62 @@ def title_candidates(pdfpath, pages=2):
     return out
 
 
+ARR_LABEL = re.compile(r"^(?:satz|arr\.?|arrangement|bearb\.?|bearbeitung|arranged by)\s*[:\-]?\s*(.+)$", re.I)
+COMP_LABEL = re.compile(r"^(?:musik|komponist|komp\.?|melodie|composer|music|von)\s*[:\-]?\s*(.+)$", re.I)
+SKIP_LABEL = re.compile(r"^(?:text|worte|dichter|lyrics|words)\b", re.I)
+
+
+def clean_person(t):
+    t = re.sub(r"\(.*?\)|\d{4}\s*[-\u2013]\s*\d{4}", "", t).strip(" ,;:-")
+    if t.isupper():
+        t = t.title()
+    return t
+
+
+def plausible_person(t):
+    letters = sum(c.isalpha() for c in t)
+    return 3 <= len(t) <= 60 and letters >= 0.7 * len(t) and len(t.split()) <= 6
+
+
+def people_below_title(pdfpath, anchor):
+    # Komponist/Arrangeur: rechtsbuendige Zeilen kurz unterhalb des Titels (anchor = Kandidat aus title_candidates)
+    try:
+        with pymupdf.open(pdfpath) as doc:
+            page = doc[anchor[3]]
+            width = page.rect.width
+            lines = []
+            for b in page.get_text("dict").get("blocks", []):
+                for ln in b.get("lines", []):
+                    spans = [sp for sp in ln.get("spans", []) if sp.get("text", "").strip()]
+                    if spans:
+                        x0, y0, x1, y1 = ln["bbox"]
+                        lines.append(("".join(sp["text"] for sp in spans).strip(), x0, x1, y0))
+    except Exception:  # noqa: BLE001
+        return "", ""
+    comp, arr, plain = [], [], 0
+    near = [ln for ln in lines if 1 <= ln[3] - anchor[2] < max(120, 6 * anchor[1])]
+    for txt, x0, x1, y0 in sorted(near, key=lambda ln: ln[3]):
+        if x1 < 0.6 * width or (x0 + x1) / 2 < 0.5 * width or name_sim(txt, anchor[0]) >= 0.75:
+            continue
+        if SKIP_LABEL.match(txt):
+            continue
+        if (m := ARR_LABEL.match(txt)):
+            name, kind = clean_person(m.group(1)), "arr"
+        elif (m := COMP_LABEL.match(txt)):
+            name, kind = clean_person(m.group(1)), "comp"
+        else:
+            name, kind = clean_person(txt), "plain"
+        if not plausible_person(name):
+            continue
+        if kind == "plain":
+            plain += 1
+            if plain > 1 or comp:
+                continue
+            kind = "comp"
+        (arr if kind == "arr" else comp).append(name)
+    return "|".join(comp), "|".join(arr)
+
+
 def single_song_guess(item, texts, n):
     # Titel aus Dateiname, bestaetigt oder ersetzt durch passende Zeile im PDF-Text
     fname = clean_stem(item["name"])
@@ -358,6 +419,16 @@ def single_song_guess(item, texts, n):
         note.append("Titel aus der groessten Schrift")
     else:
         title, conf = (first_title_line(texts[0]) if texts else ""), 0.2
+    pos_text = best if best and bsim >= 0.75 else biggest
+    pos = next((c for c in cands if c[0] == pos_text), None)
+    if pos and not (comp and arr):
+        pc, pa = people_below_title(item.get("textpdf") or item["path"], pos)
+        if pc and not comp:
+            comp = pc
+            note.append("Komponist aus der Position unter dem Titel")
+        if pa and not arr:
+            arr = pa
+            note.append("Arrangeur aus der Position unter dem Titel")
     song = new_song(title=title, pages=f"1-{n}" if n else "", composers=comp, artists=arr, conf=conf)
     song["note"] = note
     return song
@@ -422,6 +493,7 @@ def ai_extract(item, texts, mode):
     prompt = f"""Du extrahierst Metadaten aus OCR-Text von Noten-PDFs (Posaunenchor, Orchester u.a.).
 Antworte NUR mit JSON: {{"songs":[{{"title":"","pages":"1-3","composers":"Vorname Nachname|...","artists":"Arrangeur","genres":"","keys":"","signatures":"","custom":"","tempos":"","confidence":0.0}}]}}
 Regeln: Namen als "Vorname Nachname", mehrere Werte mit |. Nichts erfinden, unbekannte Felder leer lassen.
+Arrangeure (artists) nur eintragen, wenn sie im OCR-Text ausdruecklich als Arrangeur genannt sind (z. B. "Satz", "Arr.", "Bearb."). Der Komponist gehoert nie in artists. Metadaten bereits vorhandener PDFs sind kein Teil des Textes und werden nicht verwendet.
 Seiten sind PDF-Seiten (1 = erste). Konfidenz 0-1. {hint}
 Dateiname: {item['name']}  Seitenzahl: {item['npages']}
 Hinweis: Bei einer PDF mit einem Stueck steckt im Dateinamen oft der Titel, bei mehreren Stuecken meist der Heftname (Feld albums).
@@ -454,6 +526,38 @@ OCR-Text:
 
 
 # ---------------------------------------------------------------- Verarbeitung
+ARR_CTX = re.compile(r"\b(?:bearb(?:\.|eitung|eitet)?|arr(?:\.|angement|anged|angiert)?|satz|transcri\w*|instrumentation|setting|harm(?:\.|onisation)?)\b", re.I)
+
+
+def _name_in(line, name):
+    words = norm(line).split()
+    toks = [t for t in norm(name).split() if len(t) >= 3]
+    return bool(toks) and bool(difflib.get_close_matches(toks[-1], words, n=1, cutoff=0.85))
+
+
+def arranger_in_text(name, texts):
+    # Arrangeure zaehlen nur, wenn sie im OCR-Text direkt hinter/unter einem Arrangeur-Stichwort stehen
+    for t in texts:
+        lines = [ln for ln in t.splitlines() if ln.strip()]
+        for i, ln in enumerate(lines):
+            m = ARR_CTX.search(ln)
+            if not m:
+                continue
+            nxt = lines[i + 1] if i + 1 < len(lines) else ""
+            if _name_in(ln[m.end():m.end() + 90], name) or _name_in(nxt, name):
+                return True
+    return False
+
+
+def filter_arrangers(song, texts):
+    keep, dropped = [], []
+    for n in split_vals(song.get("artists")):
+        (keep if arranger_in_text(flip_name(n), texts) else dropped).append(n)
+    if dropped:
+        song["artists"] = join_vals(keep)
+        song.setdefault("note", []).append("Arrangeur nicht im OCR-Text belegt, entfernt: " + ", ".join(dropped))
+
+
 def collapse_single(songs, item, n):
     s = songs[0]
     s["pages"] = f"1-{n}" if n else ""
@@ -476,6 +580,8 @@ def analyze(item):
             songs = None
     if not songs:
         songs = heuristic(item, texts)
+    for s in songs:
+        filter_arrangers(s, texts)
     if mode == "single" and len(songs) > 1:
         songs = collapse_single(songs, item, n)
     for s in songs:
@@ -571,6 +677,14 @@ def validate_run():
     return errs
 
 
+def export_src(it):
+    # OCR-Version, falls vorhanden und gewuenscht, sonst das Original
+    p = it.get("textpdf")
+    if SETTINGS.get("ocr_output", True) and p and os.path.exists(p):
+        return p
+    return it["path"]
+
+
 def covers_all(it, s):
     try:
         ranges = parse_pages(s["pages"], it["npages"])
@@ -598,7 +712,7 @@ def write_pdf_meta(src, dst, s):
     std = {"Title": s["title"].strip(), "Author": j("composers"), "Subject": j("genres"), "Keywords": j("keywords")}
     custom = {"Artist": j("artists"), "Album": j("albums"), "Key": j("keys"), "Signature": j("signatures"),
               "Custom": s.get("custom", ""), "Collection": j("collections"), "Setlist": j("setlists"),
-              "CustomGroup": j("customgroups"), "Tempo": j("tempos")}
+              "CustomGroup": j("customgroups"), "Tempo": j("tempos"), "SourceType": j("sourcetypes")}
     w = PdfWriter(clone_from=str(src))
     meta = {"/" + k: v for k, v in std.items()}  # Standardfelder immer setzen, damit Altwerte verschwinden
     meta.update({"/" + k: v for k, v in custom.items() if v})
@@ -625,21 +739,52 @@ def write_pdf_meta(src, dst, s):
         raise RuntimeError("Titel nach dem Schreiben nicht lesbar")
 
 
+def combined_song():
+    # Modus "Ein Song aus PDFs": Basis ist der erste Song der ersten Datei, Listenwerte aller Dateien werden ergaenzt
+    songs = [s for it in STATE["items"] for s in it["songs"]]
+    base = songs[0] if songs else new_song()
+    out = new_song(title=base["title"], conf=base.get("conf"))
+    for f in LIST_FIELDS:
+        vals = [v for s in songs for v in split_vals(s.get(f))]
+        if f in ("composers", "artists", "setlists", "collections", "customgroups", "sourcetypes", "genres", "keywords"):
+            out[f] = join_vals(vals)
+        else:
+            out[f] = base.get(f, "") or (vals[0] if vals else "")
+    out["pages"] = "1-%d" % sum(it["npages"] for it in STATE["items"])
+    return check_song(out, "")
+
+
 def do_export():
     out = Path(SETTINGS["output_dir"])
     out.mkdir(parents=True, exist_ok=True)
     written = []
     items = STATE["items"]
     if STATE["merge"]:
-        stem = unique_stem(out, safe_name(STATE["merge_name"] or (Path(items[0]["name"]).stem + "_zusammen")))
+        stem = unique_stem(out, safe_name(STATE["merge_name"] or (combined_song()["title"] if STATE.get("mode") == "onesong" else Path(items[0]["name"]).stem + "_zusammen")))
         merged, rows, shift = pymupdf.open(), [], 0
         for it in items:
-            with pymupdf.open(it["path"]) as src:
+            with pymupdf.open(export_src(it)) as src:
                 merged.insert_pdf(src)
             rows += [song_row(s, shift) for s in it["songs"]]
             shift += it["npages"]
         merged.save(out / f"{stem}.pdf")
         merged.close()
+        if STATE.get("mode") == "onesong":
+            song = combined_song()
+            final = out / f"{stem}.pdf"
+            tmp_in = out / f"{stem}.__tmp.pdf"
+            if SETTINGS.get("embed_single", True):
+                try:
+                    final.replace(tmp_in)
+                    write_pdf_meta(tmp_in, final, song)
+                    tmp_in.unlink()
+                    written.append(f"{stem}.pdf (ein Song aus {len(items)} PDFs, Metadaten eingebettet)")
+                    return written
+                except Exception as e:  # noqa: BLE001
+                    if tmp_in.exists():
+                        tmp_in.replace(final)
+                    written.append(f"Hinweis: Metadaten fuer {stem} NICHT geschrieben ({type(e).__name__}: {e}); stattdessen PDF + CSV")
+            rows = [song_row(song)]
         write_csv(out / f"{stem}.csv", rows)
         written += [f"{stem}.pdf", f"{stem}.csv"]
     else:
@@ -647,13 +792,13 @@ def do_export():
             stem = unique_stem(out, safe_name(Path(it["name"]).stem))
             if output_mode(it) == "meta":
                 try:
-                    write_pdf_meta(it["path"], out / f"{stem}.pdf", it["songs"][0])
+                    write_pdf_meta(export_src(it), out / f"{stem}.pdf", it["songs"][0])
                     written.append(f"{stem}.pdf (Metadaten eingebettet)")
                     continue
                 except Exception as e:  # noqa: BLE001
                     hint = " - Paket fehlt: pip install pypdf" if isinstance(e, ImportError) else ""
                     written.append(f"Hinweis: Metadaten fuer {stem} NICHT geschrieben ({type(e).__name__}: {e}){hint}; stattdessen PDF + CSV")
-            shutil.copy2(it["path"], out / f"{stem}.pdf")
+            shutil.copy2(export_src(it), out / f"{stem}.pdf")
             write_csv(out / f"{stem}.csv", [song_row(s) for s in it["songs"]])
             written += [f"{stem}.pdf", f"{stem}.csv"]
     return written
@@ -680,9 +825,10 @@ def public_item(it):
 @app.get("/api/state")
 def state():
     with LOCK:
-        return {**{k: STATE[k] for k in ("ver", "libver", "merge", "merge_name", "db", "done")},
+        return {**{k: STATE[k] for k in ("ver", "libver", "merge", "merge_name", "mode", "db", "done")},
                 "items": [{**public_item(i), "out": "csv" if STATE["merge"] else output_mode(i)} for i in STATE["items"]],
                 "settings": SETTINGS, "lib_msg": LIB["msg"], "lib_source": LIB["source"], "ctx": STATE["ctx"],
+                "combined": combined_song() if STATE.get("mode") == "onesong" and STATE["items"] else None,
                 "tools": {"claude": bool(shutil.which(SETTINGS["claude_cmd"])),
                           "pypdf": __import__("importlib.util").util.find_spec("pypdf") is not None,
                           "tesseract": bool(shutil.which("tesseract")) or any(os.path.exists(p) for p in (
@@ -716,6 +862,8 @@ def db_scan():
 
 @app.post("/api/db/select")
 def db_select(body: dict):
+    SETTINGS["last_db"] = body.get("path") or ""
+    save_settings()
     load_db(body.get("path") or "")
     return {"ok": True}
 
@@ -836,7 +984,8 @@ def move(body: dict):
 
 @app.post("/api/run/options")
 def run_options(body: dict):
-    STATE["merge"] = bool(body.get("merge"))
+    STATE["mode"] = body.get("mode") or ("merge" if body.get("merge") else "each")
+    STATE["merge"] = STATE["mode"] != "each"
     STATE["merge_name"] = body.get("merge_name", "")
     return {"ok": True}
 
@@ -896,6 +1045,7 @@ def run_reset():
     STATE["done"] = []
     STATE["merge"], STATE["merge_name"] = False, ""
     STATE["ctx"].update({"note": "", "toc": "", "offset": 0})
+    STATE["mode"] = "each"
     TEXTS.clear()
     load_db(STATE["db"]["selected"])  # frische Kopie fuer den naechsten Lauf
     bump()
