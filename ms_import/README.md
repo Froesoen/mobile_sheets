@@ -509,7 +509,7 @@ Hat der Nutzer den Song im Ergebnis-Block angepasst, liegt seine Fassung in `STA
 
 **Entwicklungsablauf**
 - Das Projekt entstand bisher über Patch-Skripte (`patch_v2.py` bis `patch_v7.py`), die Textstellen ersetzen und bei nicht eindeutigen Ankern abbrechen. Mit dem Git-Repository sind direkte Änderungen an den Dateien vorzuziehen. Danach diese README und `docs/ZIELBILD.md` anpassen.
-- Es gibt keine automatisierten Tests. Prüfen heißt: `python -m uvicorn app:app`, eine Test-PDF hochladen, Ausgabe kontrollieren. Für Metadaten `python check_meta.py datei.pdf` (liest Info-Dictionary und XMP mit `pypdf`) oder `exiftool`.
+- Grundtests: in `ms_import/` `python -m unittest discover tests` (Seitenangaben, Namen, zusammengefasster Song mit Export, Kopie von `/api/state`). Sie ersetzen nicht den Praxistest: `python -m uvicorn app:app`, eine Test-PDF hochladen, Ausgabe kontrollieren. Für Metadaten `python check_meta.py datei.pdf` (liest Info-Dictionary und XMP mit `pypdf`) oder `exiftool`.
 - Wo FastAPI oder PyMuPDF fehlen (zum Beispiel in einer Sandbox), lassen sich reine Funktionen (`heuristic`, `check_song`, `name_sim`, `write_pdf_meta`, `dbread.read_library`) mit Stub-Modulen testen.
 - Die Ausgabe von MobileSheets (Import, Mehrfachwerte, Feldnamen) lässt sich nur am MobileSheets-Rechner prüfen. Das Verhalten ist aus Forenbeiträgen abgeleitet, nicht dokumentiert.
 
