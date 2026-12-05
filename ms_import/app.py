@@ -162,6 +162,76 @@ def join_vals(vals):
     return "|".join(out)
 
 
+# ------------------------------------------------------------ Herkunft der Werte
+# song["src"] = {feld: {wert-schluessel: [[kuerzel, detail], ...]}}; nur Anzeige, nie in CSV oder PDF.
+# Kuerzel: DN Dateiname, TX PDF-Text nach Regeln (Textebene oder OCR), IV Inhaltsverzeichnis, KI Claude,
+# BW BlechWiki, WEB Websuche/IMSLP, ABL abgeleitet, PR Profil, ALL "Fuer alle ergaenzen", HAND von Hand.
+SINGLE_FIELDS = ("title", "pages")
+INDEPENDENT = {"DN", "TX", "IV", "KI", "BW", "WEB"}  # zwei davon gleich = bestaetigt
+
+
+def src_fields():
+    return list(SINGLE_FIELDS) + LIST_FIELDS
+
+
+def vkey(f, v):
+    if f in ("composers", "artists"):
+        return dbread.name_key(v)
+    return re.sub(r"\s+", " ", v or "").strip().casefold()
+
+
+def field_vals(song, f):
+    if f in SINGLE_FIELDS:
+        v = (song.get(f) or "").strip()
+        return [v] if v else []
+    return split_vals(song.get(f))
+
+
+def tag(song, f, code, detail="", vals=None):
+    """Vermerkt die Herkunft fuer Werte eines Felds (Standard: alle aktuellen Werte). Mehrfach = bestaetigt."""
+    src = song.setdefault("src", {}).setdefault(f, {})
+    for v in (field_vals(song, f) if vals is None else vals):
+        if not v:
+            continue
+        lst = src.setdefault(vkey(f, v), [])
+        if not any(c == code for c, _ in lst):
+            lst.append([code, detail])
+
+
+def tag_song(song, code, detail="", fields=None):
+    for f in fields or src_fields():
+        tag(song, f, code, detail)
+
+
+def merge_src(dst, other):
+    for f, d in (other.get("src") or {}).items():
+        for k, lst in d.items():
+            cur = dst.setdefault("src", {}).setdefault(f, {}).setdefault(k, [])
+            for c, det in lst:
+                if not any(c == x for x, _ in cur):
+                    cur.append([c, det])
+
+
+def sync_src(song, default="HAND", detail=""):
+    """Gleicht src mit den Werten ab: entfernte Werte fallen weg, Werte ohne Herkunft bekommen default."""
+    old = song.get("src") or {}
+    src = {}
+    for f in src_fields():
+        keys = {vkey(f, v) for v in field_vals(song, f)}
+        d = {k: [list(x) for x in v] for k, v in (old.get(f) or {}).items() if k in keys}
+        for k in keys:
+            d.setdefault(k, [[default, detail]])
+        if d:
+            src[f] = d
+    song["src"] = src
+    return song
+
+
+def confirmed(song, f, v):
+    codes = {c for c, _ in ((song.get("src") or {}).get(f) or {}).get(vkey(f, v), [])}
+    return len(codes & INDEPENDENT) >= 2
+
+
 def check_song(song, fname=""):
     """Setzt Namensform und erzeugt Warnungen (Duplikat, DB-Schreibweise)."""
     warn = []
@@ -193,14 +263,17 @@ def check_song(song, fname=""):
             warn.append("Gleicher Titel mit anderem Komponisten in DB")
     if fname and fname.casefold() in LIB["files"]:
         warn.append("Dateiname bereits in DB")
-    if song.get("conf") is not None and song["conf"] < 0.7:
+    if song.get("conf") is not None and song["conf"] < 0.7 and not confirmed(song, "title", song.get("title", "")):
         warn.append(f"Unsicher ({song['conf']:.2f})")
     song["warn"] = list(song.get("note", [])) + warn
+    # Herkunft in Reihenfolge der Werte fuer die Oberflaeche (Schluessel wie vkey sind dort nicht nachrechenbar)
+    src = song.get("src") or {}
+    song["srcv"] = {f: [(src.get(f) or {}).get(vkey(f, v), []) for v in field_vals(song, f)] for f in src_fields()}
     return song
 
 
 def new_song(**kw):
-    s = {"title": "", "pages": "", "conf": None, "warn": [], "dup": False, "note": []}
+    s = {"title": "", "pages": "", "conf": None, "warn": [], "dup": False, "note": [], "src": {}}
     s.update({f: "" for f in LIST_FIELDS})
     s.update(kw)
     return s
@@ -437,29 +510,42 @@ def single_song_guess(item, texts, n):
     firsts = [c for c in cands if c[3] == first_page]
     biggest = max(firsts, key=lambda c: c[1])[0] if firsts else ""
     note = []
+    tx = "PDF-Text (OCR)" if item.get("textpdf") else "PDF-Text"
     if best and bsim >= 0.75:
         title, conf = best, 0.85
+        tsrc = [("TX", tx + ": Zeile passt zum Dateinamen"), ("DN", "Dateiname")]
     elif fname:
         title, conf = fname, 0.55
         alt = f"; groesste Schrift im PDF: \u00bb{biggest}\u00ab" if biggest and name_sim(biggest, fname) < 0.75 else ""
         note.append("Titel aus Dateiname" + alt)
+        tsrc = [("DN", "Dateiname")]
     elif biggest:
         title, conf = biggest, 0.4
         note.append("Titel aus der groessten Schrift")
+        tsrc = [("TX", tx + ": gr\u00f6\u00dfte Schrift")]
     else:
         title, conf = (first_title_line(texts[0]) if texts else ""), 0.2
+        tsrc = [("TX", tx + ": erste Textzeile")]
     pos_text = best if best and bsim >= 0.75 else biggest
     pos = next((c for c in cands if c[0] == pos_text), None)
+    pdet = {"composers": tx + ": Muster im Text", "artists": tx + ": Muster im Text"}
     if pos and not (comp and arr):
         pc, pa = people_below_title(item.get("textpdf") or item["path"], pos)
         if pc and not comp:
             comp = pc
             note.append("Komponist aus der Position unter dem Titel")
+            pdet["composers"] = tx + ": Position unter dem Titel"
         if pa and not arr:
             arr = pa
             note.append("Arrangeur aus der Position unter dem Titel")
+            pdet["artists"] = tx + ": Position unter dem Titel"
     song = new_song(title=title, pages=f"1-{n}" if n else "", composers=comp, artists=arr, conf=conf)
     song["note"] = note
+    for code, det in tsrc:
+        tag(song, "title", code, det)
+    tag(song, "pages", "ABL", "ganze PDF")
+    for f, det in pdet.items():
+        tag(song, f, "TX", det)
     return song
 
 
@@ -478,8 +564,15 @@ def heuristic(item, texts):
         for i, (a, t) in enumerate(starts):
             b = starts[i + 1][0] - 1 if i + 1 < len(starts) else n
             pi, r = best_page_for(t, texts[a - 1:a])
-            songs.append(new_song(title=t, pages=fmt_pages([(a, max(a, b))]), albums=album,
-                                  conf=0.9 if pi is not None else 0.6))
+            s = new_song(title=t, pages=fmt_pages([(a, max(a, b))]), albums=album,
+                         conf=0.9 if pi is not None else 0.6)
+            tag(s, "title", "IV", "Inhaltsverzeichnis")
+            tag(s, "pages", "IV", "Seitenzahl im Inhaltsverzeichnis")
+            if pi is not None:
+                tag(s, "title", "TX", "Titel auf der Seite gefunden")
+                tag(s, "pages", "TX", "Titel auf der Seite gefunden")
+            tag(s, "albums", "ABL", "Dateiname")
+            songs.append(s)
     elif len(toc) >= 2:
         pos, found = 0, []
         for t, _ in toc:
@@ -492,11 +585,16 @@ def heuristic(item, texts):
             t, pi, r = found[i]
             start = pi + 1
             end = found[valid[k + 1]][1] if k + 1 < len(valid) else n
-            songs.append(new_song(title=t, pages=fmt_pages([(start, max(start, end))]),
-                                  albums=album, conf=round(r, 2)))
+            s = new_song(title=t, pages=fmt_pages([(start, max(start, end))]), albums=album, conf=round(r, 2))
+            tag(s, "title", "IV", "Inhaltsverzeichnis")
+            tag(s, "pages", "TX", "Titel im Text gefunden")
+            tag(s, "albums", "ABL", "Dateiname")
+            songs.append(s)
         for t, pi, r in found:
             if pi is None and not multi_files:
-                songs.append(new_song(title=t, conf=0.3))
+                s = new_song(title=t, conf=0.3)
+                tag(s, "title", "IV", "Inhaltsverzeichnis, im Text nicht gefunden")
+                songs.append(s)
     if not songs:
         songs = [single_song_guess(item, texts, n)]
     return songs
@@ -556,6 +654,7 @@ OCR-Text:
         for f in LIST_FIELDS:
             if f in s and s[f]:
                 song[f] = "|".join(map(str, s[f])) if isinstance(s[f], list) else str(s[f])
+        tag_song(song, "KI", f"Claude, Konfidenz {conf:.2f}")
         out.append(song)
     return out or None
 
@@ -596,8 +695,11 @@ def filter_arrangers(song, texts):
 def collapse_single(songs, item, n):
     s = songs[0]
     s["pages"] = f"1-{n}" if n else ""
+    s.get("src", {}).pop("pages", None)
+    tag(s, "pages", "ABL", "ganze PDF")
     for extra in songs[1:]:
         s["composers"] = join_vals(split_vals(s["composers"]) + split_vals(extra["composers"]))
+        merge_src(s, {"src": {"composers": (extra.get("src") or {}).get("composers", {})}})
     return [s]
 
 
@@ -622,15 +724,19 @@ def enrich_blechwiki(item, songs):
         if m:
             found += 1
             info = f"BlechWiki: {m['book']}, Nr. {m['nr']}"
+            det = f"BlechWiki: {m['book']}, Nr. {m['nr']}"
+            tag(s, "title", "BW", det)
             if m["scoring"]:
                 info += f", Besetzung {m['scoring']}"
                 if not s.get("custom"):
                     s["custom"] = m["scoring"]
+                tag(s, "custom", "BW", det, [m["scoring"]])
             if m["key"]:
                 info += f", Vorzeichen {m['key']}"
             if m["composers"] and not s.get("composers"):
                 s["composers"] = join_vals(m["composers"])
                 info += ", Komponisten übernommen"
+            tag(s, "composers", "BW", det, m["composers"] or [])
             note.append(info)
         elif r["candidates"]:
             sc = sorted({c["scoring"] for c in r["candidates"] if c["scoring"]})
@@ -727,8 +833,15 @@ def heft_songs(item, texts):
         if pi is None:
             missing.append(e["title"])
             continue
-        songs.append((pi, new_song(title=e["title"], composers=join_vals(e["composers"]), custom=e["scoring"],
-                                   albums=name, conf=conf, note=note)))
+        s = new_song(title=e["title"], composers=join_vals(e["composers"]), custom=e["scoring"],
+                     albums=name, conf=conf, note=note)
+        det = f"BlechWiki: {name}, Nr. {e['nr']}"
+        tag_song(s, "BW", det, ["title", "composers", "custom", "albums"])
+        derived = any("abgeleitet" in x for x in note)
+        if not derived:
+            tag(s, "title", "TX", "Titel im PDF-Text gefunden")
+        s["_pagesrc"] = ("ABL", "aus der Nummer im Heft") if derived else ("TX", "Titel im PDF-Text gefunden")
+        songs.append((pi, s))
     if not songs:
         raise ValueError(f"keine Titel aus \u00bb{name}\u00ab im PDF-Text gefunden")
     songs.sort(key=lambda x: x[0])
@@ -737,6 +850,7 @@ def heft_songs(item, texts):
         nxt = next((q for q in starts[k + 1:] if q > pi), None)
         end = nxt if nxt is not None else n
         s["pages"] = fmt_pages([(pi + 1, max(pi + 1, end))])
+        tag(s, "pages", *s.pop("_pagesrc"))
     info = f"Heft \u00bb{name}\u00ab: {len(songs)} von {len(entries)} St\u00fccken zugeordnet"
     if shift is not None:
         info += f" (Seite = Nr. {shift:+d})" if shift else " (Seite = Nr.)"
@@ -802,6 +916,8 @@ def analyze(item):
     for s in songs:
         if not s["pages"] and len(songs) == 1:
             s["pages"] = f"1-{n}"
+            tag(s, "pages", "ABL", "ganze PDF")
+        sync_src(s, "TX", "PDF-Text")
         check_song(s, item["name"] if len(songs) == 1 else "")
     item["songs"] = songs
     item["how"] = how
@@ -965,6 +1081,7 @@ def combined_song():
     edit = STATE.get("combined_edit")
     if edit is not None:
         out = new_song(**{k: edit.get(k, "") for k in COMBINED_KEYS})
+        out["src"] = copy.deepcopy(edit.get("src") or {})
         out["edited"] = True
     else:
         songs = [s for it in STATE["items"] for s in it["songs"]]
@@ -976,7 +1093,11 @@ def combined_song():
                 out[f] = join_vals(vals)
             else:
                 out[f] = base.get(f, "") or (vals[0] if vals else "")
+        for s in songs:
+            merge_src(out, {"src": {f: d for f, d in (s.get("src") or {}).items() if f != "pages"}})
     out["pages"] = "1-%d" % sum(it["npages"] for it in STATE["items"])
+    tag(out, "pages", "ABL", "alle PDFs zusammen")
+    sync_src(out, "HAND", "von Hand")
     return check_song(out, "")
 
 
@@ -1088,9 +1209,12 @@ def put_combined(body: dict):
     # Speichert die Anpassung des zusammengefassten Songs. Kein bump(), damit laufende Eingaben bleiben.
     s = body.get("song") or {}
     with LOCK:
-        STATE["combined_edit"] = {k: str(s.get(k) or "") for k in COMBINED_KEYS}
+        edit = {k: str(s.get(k) or "") for k in COMBINED_KEYS}
+        edit["src"] = s.get("src") if isinstance(s.get("src"), dict) else {}
+        STATE["combined_edit"] = edit
         c = combined_song()
-    return {"warn": c["warn"], "dup": c["dup"], "title": c["title"]}
+        edit["src"] = c["src"]  # neue Werte bleiben als "von Hand" vermerkt
+    return {"warn": c["warn"], "dup": c["dup"], "title": c["title"], "src": c["src"], "srcv": c["srcv"]}
 
 
 @app.delete("/api/combined")
@@ -1181,10 +1305,12 @@ def put_songs(iid: str, body: dict):
     for s in body["songs"]:
         ns = new_song()
         ns.update({k: s.get(k, ns[k]) for k in ns if k not in ("warn", "dup")})
+        ns["src"] = ns.get("src") if isinstance(ns.get("src"), dict) else {}
+        sync_src(ns, "HAND", "von Hand")  # neue oder geaenderte Werte stammen vom Nutzer
         songs.append(check_song(ns, it["name"] if len(body["songs"]) == 1 else ""))
     with LOCK:
         it["songs"] = songs
-    return {"songs": [{"warn": s["warn"], "dup": s["dup"]} for s in songs]}
+    return {"songs": [{"warn": s["warn"], "dup": s["dup"], "src": s["src"], "srcv": s["srcv"]} for s in songs]}
 
 
 @app.put("/api/item/{iid}/ctx")
@@ -1299,6 +1425,8 @@ def apply_all(body: dict):
         for it in STATE["items"]:
             for s in it["songs"]:
                 s[field] = join_vals(split_vals(s[field]) + values)
+                tag(s, field, "ALL", "F\u00fcr alle erg\u00e4nzt", values)
+                sync_src(s, "HAND", "von Hand")
                 check_song(s, "")
     bump()
     return {"ok": True}
@@ -1314,8 +1442,10 @@ def apply_profile(body: dict):
             for s in it["songs"]:
                 for f, vals in prof.items():
                     if f in LIST_FIELDS:
-                        vals = vals if isinstance(vals, list) else [vals]
-                        s[f] = join_vals(split_vals(s[f]) + [str(v) for v in vals])
+                        vals = [str(v) for v in (vals if isinstance(vals, list) else [vals])]
+                        s[f] = join_vals(split_vals(s[f]) + vals)
+                        tag(s, f, "PR", "Profil \u00bb" + body["name"] + "\u00ab", vals)
+                sync_src(s, "HAND", "von Hand")
                 check_song(s, "")
     bump()
     return {"ok": True}
