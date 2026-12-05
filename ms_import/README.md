@@ -113,22 +113,21 @@ mobile_sheets/
 
 ### 3.1 Ablauf eines Laufs
 
-1. **Datenbank wählen.** Beim Start sucht das Tool im `LocalState`-Ordner von MobileSheets nach SQLite-Dateien. Es lädt automatisch die zuletzt gewählte Datenbank, falls sie noch existiert, sonst die einzige gefundene. Gibt es mehrere, wählst du oben aus. „Neu kopieren“ lädt die Datenbank erneut, „Suchen“ scannt den Ordner neu. Ohne Datenbank läuft das Tool ohne Abgleich weiter.
-2. **PDFs hinzufügen** per Drag&Drop oder Klick auf die Fläche. Jede PDF wird im Hintergrund verarbeitet (Status: wartet, OCR läuft, Analyse läuft, bereit, Fehler). Spinner und Balken zeigen die Aktivität, oben steht ein Gesamtfortschritt.
-3. **Zusatzinfos** (einklappbar, gelten für alle Dateien des Laufs): Hinweis, Inhaltsverzeichnis (eine Zeile pro Stück, optional mit Seitenzahl am Ende), Seitenverschiebung (Druckseite 1 = PDF-Seite 1 + Wert). Danach „Alle neu analysieren“. Bei mehreren PDFs dient das Verzeichnis nur dem Titelabgleich, Seitenzahlen daraus gelten nur bei genau einer PDF.
-4. **Übersicht aller Stücke:** kompakte Tabelle mit Datei, Titel, Seiten, Komponisten, Künstler, Setlisten, Album, Ausgabeart und Anzahl der Hinweise.
-5. **Dateibereiche:** pro PDF eine editierbare Tabelle mit einer Zeile pro Song. Spalten: Titel, Seiten, Komponisten, Künstler/Arr., Setlisten, Alben, Genres, Tonarten, Taktarten, Besetzung, Tempi, Sammlungen, Benutzerdefinierte Gruppe, Typen, Schlagwörter, Hinweise.
-   - Mehrfachwerte mit `|` trennen (zum Beispiel `Lammel, Helmut|Bicheler, Urs`).
-   - `+` fügt einen Song hinzu, `–` löscht ihn.
-   - Das ⇉ in der Spaltenüberschrift übernimmt den Wert der ersten Zeile für alle Songs (ergänzend).
-   - Pro PDF gibt es „Songs: automatisch / ein Song / mehrere Songs / ganzes Heft (BlechWiki)“, „Neu analysieren“ und „Entfernen“.
-   - **Ganzes Heft:** für eine PDF, die ein komplettes Heft enthält. Das Heft wird aus dem Dateinamen geraten; im Feld „Heft“ lässt es sich suchen und ändern (ohne Umlaute tippen, siehe 12.9). Alle Stücke des Hefts aus BlechWiki werden den Seiten zugeordnet, mit Komponisten, Besetzung und Heft als Album. Die blaue Zeile nennt, wie viele Stücke zugeordnet wurden und welche fehlen. Im Modus „automatisch“ erscheint dort ein Hinweis, wenn eine PDF mit vielen Seiten nach einem BlechWiki-Heft aussieht.
-   - ↑ ↓ bestimmen die Reihenfolge (wichtig beim Zusammenfügen).
-   - Orange Zeilen sind Duplikate in der Datenbank. Das blockiert den Export nicht.
-6. **Für alle Songs ergänzen** (unten): wählt ein Feld und fügt einen Wert in jedem Song hinzu. Überschreibt nichts. Daneben **Profile**: „Auf alle anwenden“ ergänzt mehrere Felder gleichzeitig.
-7. **Lauf-Einstellungen:** Modus wählen (Kapitel 4), bei verbundenen PDFs optional den Dateinamen.
-8. **Start** schreibt die Ausgabe. Unter dem Knopf steht pro Datei ✔ (geschrieben) oder ⚠ (Hinweis). Der Export wird abgelehnt, wenn ein Song keinen Titel oder keine gültigen Seiten hat.
-9. **Zurücksetzen / neuer Lauf** leert alles (inklusive Zusatzinfos und Modus) und zieht eine frische Datenbankkopie.
+1. **Datenbank wählen** (in der Kopfzeile; der Punkt ist grün, wenn eine Datenbank geladen ist, Details im Tooltip). Daneben zeigt ein Abzeichen, ob Werkzeuge fehlen. Beim Start sucht das Tool im `LocalState`-Ordner von MobileSheets nach SQLite-Dateien. Es lädt automatisch die zuletzt gewählte Datenbank, falls sie noch existiert, sonst die einzige gefundene. Gibt es mehrere, wählst du oben aus. „Neu kopieren“ lädt die Datenbank erneut, „Suchen“ scannt den Ordner neu. Ohne Datenbank läuft das Tool ohne Abgleich weiter.
+2. **Fall wählen.** Oben stehen vier Schaltflächen (Kapitel 4). Erst danach erscheint die Ablagefläche. Der Fall bestimmt die Songerkennung, die Ansicht und die Ausgabe. Gemischte Läufe gibt es nicht.
+3. **PDFs hinzufügen** per Drag&Drop oder Klick auf die Fläche. Im Fall „Eine PDF mit mehreren Songs“ geht genau eine PDF. Jede PDF wird im Hintergrund verarbeitet (Status: wartet, OCR läuft, Analyse läuft, bereit, Fehler). Spinner und Balken zeigen die Aktivität, oben steht ein Gesamtfortschritt.
+4. **Zusatzinfos für die KI** (einklappbar, gelten für alle Dateien des Laufs): Hinweis. Nur im Fall „Eine PDF mit mehreren Songs“ zusätzlich Inhaltsverzeichnis (eine Zeile pro Stück, optional mit Seitenzahl am Ende) und Seitenverschiebung (Druckseite 1 = PDF-Seite 1 + Wert). Danach „Neu analysieren“.
+5. **Prüfen und korrigieren**, je nach Fall:
+   - **Einzelne PDFs:** eine Tabelle mit einer Zeile pro PDF (= ein Song). Spalten: Datei mit Status, Titel, alle Felder, Ausgabeart, Hinweise, ↻ (neu analysieren) und ✕ (entfernen). Sieht eine PDF mit vielen Seiten nach einem BlechWiki-Heft aus, steht bei den Hinweisen, dass dafür der Fall „Eine PDF mit mehreren Songs“ passt.
+   - **Mehrere PDFs zu einer Sammel-PDF:** dieselbe Tabelle, zusätzlich ↑ ↓ für die Reihenfolge, dazu der Dateiname der Sammel-PDF.
+   - **Ein Song aus mehreren PDFs:** eine Liste der Dateien mit ↑ ↓, Seiten im Ergebnis und erkanntem Titel. Darunter der Dateiname und der Block „Ergebnis: Dieser Song wird geschrieben“ (Kapitel 4).
+   - **Eine PDF mit mehreren Songs:** der Dateiblock mit einer Zeile pro Song (Titel, Seiten, alle Felder). `+ Song` fügt einen Song hinzu, `–` löscht ihn. Im Feld **Heft (BlechWiki)** steht das Heft, das aus dem Dateinamen geraten wurde; es lässt sich suchen und ändern (ohne Umlaute tippen, siehe 12.9). Alle Stücke des Hefts werden den Seiten zugeordnet, mit Komponisten, Besetzung und Heft als Album. Die blaue Zeile nennt, wie viele Stücke zugeordnet wurden und welche fehlen. „Ohne Heft“ erkennt die Songs stattdessen über Inhaltsverzeichnis, KI oder Heuristik.
+   - Mehrfachwerte mit `|` trennen (zum Beispiel `Lammel, Helmut|Bicheler, Urs`). Das ⇉ in der Spaltenüberschrift übernimmt den Wert der ersten Zeile für alle Songs (ergänzend).
+   - **Spalten:** Standardmäßig erscheinen Titel, Seiten, Komponisten, Künstler/Arr., Setlisten, Alben und Besetzung. „Alle Felder anzeigen“ blendet die übrigen ein; die Wahl merkt sich der Browser. Datei und Titel bleiben beim seitlichen Scrollen links stehen.
+   - **Hinweise** stehen als Abzeichen mit Anzahl in der Spalte Hinweise, der Text erscheint beim Darüberfahren oder per Klick. Orange: Duplikat (blockiert den Export nicht), gelb: bitte prüfen, blau: Information. Unsichere Felder sind gelb hinterlegt (Titel mit niedriger Konfidenz, Namen mit abweichender DB-Schreibweise). Wer den Titel von Hand ändert, bestätigt ihn; die Markierung verschwindet.
+6. **Für alle Songs ergänzen** (unten, nicht im Fall „Ein Song aus mehreren PDFs“): wählt ein Feld und fügt einen Wert in jedem Song hinzu. Überschreibt nichts. Daneben **Profile**: „Auf alle anwenden“ ergänzt mehrere Felder gleichzeitig.
+7. **Ausgabe:** Die Leiste unten bleibt beim Scrollen sichtbar und zeigt Dateien, Songs und Songs mit Hinweis. **Start** ist gesperrt, solange noch analysiert wird, und schreibt die Ausgabe. Darüber erscheint ein Ergebnisfeld mit ✔ (geschrieben) oder ⚠ (Hinweis) pro Datei. Der Export wird abgelehnt, wenn ein Song keinen Titel oder keine gültigen Seiten hat.
+8. **Zurücksetzen / neuer Lauf** leert Dateien und Zusatzinfos und zieht eine frische Datenbankkopie. Der gewählte Fall bleibt stehen.
 
 ### 3.2 Profile
 
@@ -145,17 +144,20 @@ Gültige Feldnamen: `composers, artists, albums, genres, keys, signatures, custo
 
 ---
 
-## 4. Modi eines Laufs
+## 4. Fälle eines Laufs
 
-Die Wahl gilt einmal pro Lauf und für alle PDFs.
+Der Fall wird vor dem Hochladen gewählt und gilt für alle PDFs des Laufs. Er legt die Songerkennung fest; einen eigenen Schalter pro PDF gibt es nicht.
 
-| Modus (Oberfläche) | `STATE["mode"]` | Ergebnis |
-|---|---|---|
-| Einzelne PDFs | `each` | Jede PDF bleibt eine eigene Datei. Hat sie genau einen Song über alle Seiten, werden die Metadaten in die PDF geschrieben (keine CSV). Sonst PDF + CSV. |
-| Eine PDF mit mehreren Songs | `merge` | Alle PDFs werden in der gewählten Reihenfolge zu einer Datei verbunden. Die Seitenbereiche der Songs werden um die Seitenzahl der vorherigen PDFs verschoben. Ausgabe: PDF + CSV mit allen Songs. |
-| Ein Song aus mehreren PDFs | `onesong` | Alle PDFs werden zu einer Datei mit **einem** Song verbunden, zum Beispiel mehrere Stimmen eines Stücks. Titel und Einzelwerte stammen vom ersten Song der ersten Datei, Listenwerte aller Dateien werden ergänzt (Kapitel 12.8). Der Song ist im Ergebnis-Block anpassbar. Der Dateiname folgt dem Titel, bis du ihn änderst. Ausgabe: eine PDF mit eingebetteten Metadaten. Schlägt das fehl: PDF + CSV. |
+| Fall (Oberfläche) | `STATE["mode"]` | Songerkennung | Ergebnis |
+|---|---|---|---|
+| Einzelne PDFs | `each` | jede PDF ist ein Song über alle Seiten | Jede PDF bleibt eine eigene Datei mit eingebetteten Metadaten (keine CSV). Schlägt das Einbetten fehl: PDF + CSV. |
+| Ein Song aus mehreren PDFs | `onesong` | jede PDF ein Song, zusammengefasst zu einem | Alle PDFs werden zu einer Datei mit **einem** Song verbunden, zum Beispiel mehrere Stimmen eines Stücks. Titel und Einzelwerte stammen vom ersten Song der ersten Datei, Listenwerte aller Dateien werden ergänzt (Kapitel 12.8). Der Song ist im Ergebnis-Block anpassbar. Der Dateiname folgt dem Titel, bis du ihn änderst. Ausgabe: eine PDF mit eingebetteten Metadaten. Schlägt das fehl: PDF + CSV. |
+| Eine PDF mit mehreren Songs | `multi` | BlechWiki-Heft (12.10), ohne Heft Inhaltsverzeichnis, KI oder Heuristik | Genau eine PDF. Ausgabe: PDF + CSV mit Seitenbereichen. |
+| Mehrere PDFs zu einer Sammel-PDF | `merge` | jede PDF ist ein Song | Alle PDFs werden in der gewählten Reihenfolge zu einer Datei verbunden, jede PDF wird ein Song mit ihrem Seitenbereich. Ausgabe: PDF + CSV mit allen Songs. |
 
-`STATE["merge"]` ist `True`, sobald der Modus nicht `each` ist. Bestehender Code prüft weiterhin diese Bool.
+`STATE["merge"]` ist `True` bei `merge` und `onesong`. Bestehender Code prüft weiterhin diese Bool.
+
+Wechsel nach dem Hochladen: Zwischen `each`, `onesong` und `merge` bleiben die Dateien und ihre Tabellen erhalten. Der Wechsel nach `multi` geht nur mit genau einer Datei; beim Wechsel von oder nach `multi` wird neu analysiert.
 
 In `onesong` zeigt der Block „Ergebnis: Dieser Song wird geschrieben“ den zusammengefassten Song als editierbare Tabelle, dazu Dateiname und Ausgabeart. Die Tabelle funktioniert wie die Dateitabellen (Auswahllisten, Namensprüfung, Hinweise). Die Seiten ergeben sich aus der Gesamtseitenzahl und sind nicht editierbar. Sobald du dort etwas änderst, gilt deine Fassung, und Änderungen in den Dateitabellen wirken nicht mehr auf das Ergebnis. „Aus den Dateien neu übernehmen“ verwirft die Anpassung.
 
@@ -294,19 +296,19 @@ FastAPI-Server (app.py, uvicorn, 127.0.0.1:8765)
 
 1. Upload speichert die Datei in `work/uploads/<id>_<name>`. Der Eintrag (`item`) erhält die Seitenzahl und den Status `wartet`.
 2. `process` extrahiert den Text mit PyMuPDF. Ist der Text sehr kurz (unter 40 Zeichen pro Seite im Mittel) und `ocr_mode` ist `auto`, läuft OCR. Das Ergebnis liegt in `work/ocr/<id>.pdf`, `item["textpdf"]` zeigt darauf, und der Text wird aus der OCR-Version neu gelesen. Schlägt OCR fehl, bleibt der Originaltext und `item["ocr"]` enthält die Meldung.
-3. `analyze` bestimmt die Songs: zuerst KI (`ai_extract`), bei Fehler oder Abwesenheit die Heuristik. Danach folgen die Arrangeur-Prüfung, `collapse_single` (bei Modus „ein Song“) und `check_song` für Namen, Duplikate und Hinweise.
+3. `analyze` bestimmt die Songs: zuerst KI (`ai_extract`), bei Fehler oder Abwesenheit die Heuristik. Danach folgen die Arrangeur-Prüfung, `collapse_single` (in allen Fällen außer `multi`) und `check_song` für Namen, Duplikate und Hinweise.
 4. Der Status wird `bereit` oder `fehler`. Jede Änderung ruft `bump()` auf. Die Oberfläche merkt die erhöhte Versionsnummer beim nächsten Poll und zeichnet neu.
 
 ### 9.3 Export (`do_export`)
 
-- **Modus `each`:** pro PDF `output_mode(item)`: `meta` → `write_pdf_meta` (bei Fehler Meldung, danach Rückfall auf Kopie + CSV), `csv` → Kopie plus `write_csv`.
-- **Modus `merge`:** PyMuPDF verbindet die Quellen (`export_src(item)`), Seitenbereiche werden mit `song_row(s, shift)` verschoben, eine CSV.
-- **Modus `onesong`:** wie `merge`, aber mit einem Song aus `combined_song()`. Zuerst wird die verbundene PDF unter einem temporären Namen gespeichert, dann schreibt `write_pdf_meta` die Metadaten in die Zieldatei. Bei Fehler wird zurückbenannt und eine CSV geschrieben.
+- **Fälle `each` und `multi`:** pro PDF `output_mode(item)`: `meta` → `write_pdf_meta` (bei Fehler Meldung, danach Rückfall auf Kopie + CSV), `csv` → Kopie plus `write_csv`.
+- **Fall `merge`:** PyMuPDF verbindet die Quellen (`export_src(item)`), Seitenbereiche werden mit `song_row(s, shift)` verschoben, eine CSV.
+- **Fall `onesong`:** wie `merge`, aber mit einem Song aus `combined_song()`. Zuerst wird die verbundene PDF unter einem temporären Namen gespeichert, dann schreibt `write_pdf_meta` die Metadaten in die Zieldatei. Bei Fehler wird zurückbenannt und eine CSV geschrieben.
 - `export_src(item)` liefert die OCR-Version, wenn vorhanden und `ocr_output` an ist, sonst das Original.
 
 ### 9.4 Oberfläche
 
-Eine Datei ohne Build-Schritt. Globale Variable `S` hält den letzten Serverzustand. `render()` zeichnet bei neuer Version neu, aber nicht, solange du in einem Feld des Dateibereichs tippst (dann wird `pending` gesetzt und nach dem Verlassen nachgeholt). Eingaben speichert `ed()` bei `change` per `PUT /api/item/{id}/songs`. Die Antwort enthält nur Warnungen und Duplikat-Flag, damit die Eingabefelder nicht überschrieben werden. Wichtige Funktionen: `render`, `renderItems`, `itemHtml`, `renderSummary`, `renderResult`, `renderProg`, `renderCtx`, `renderAll`, `syncName`, `runOpts`, `startRun`, `openSettings`.
+Eine Datei ohne Build-Schritt. Globale Variable `S` hält den letzten Serverzustand. `render()` zeichnet bei neuer Version neu, aber nicht, solange du in einem Feld des Dateibereichs tippst (dann wird `pending` gesetzt und nach dem Verlassen nachgeholt). Eingaben speichert `ed()` bei `change` per `PUT /api/item/{id}/songs`. Die Antwort enthält nur Warnungen und Duplikat-Flag, damit die Eingabefelder nicht überschrieben werden. Wichtige Funktionen: `render`, `renderCases`, `setCase`, `renderItems` (verteilt auf `rowsHtml` für `each`/`merge`, `filesHtml` für `onesong`, `itemHtml` für `multi`), `renderResult`, `renderProg`, `renderCtx`, `renderAll`, `syncName`, `runOpts`, `startRun`, `openSettings`, `renderFoot` (Leiste unten), `warnHtml`/`wkind` (Hinweis-Abzeichen, Art aus dem Text), `fcls`/`markRow` (gelbe Felder), `VF` (sichtbare Spalten, Kernspalten in `CORE`).
 
 ---
 
@@ -318,8 +320,8 @@ Eine Datei ohne Build-Schritt. Globale Variable `S` hält den letzten Serverzust
 STATE = {
   "ver": int, "libver": int,           # Zähler; ver steigt bei jeder sichtbaren Änderung, libver bei neuer Bibliothek
   "items": [item, ...],
-  "merge": bool, "merge_name": str,    # merge ist True, sobald mode != "each"
-  "mode": "each" | "merge" | "onesong",
+  "merge": bool, "merge_name": str,    # merge ist True bei mode "merge" und "onesong"
+  "mode": "" | "each" | "onesong" | "multi" | "merge",   # "" = noch kein Fall gewählt
   "db": {"selected": str, "msg": str, "dbs": [{"path","name","size","mtime"}]},
   "done": [str, ...],                  # Meldungen des letzten Exports
   "ctx": {"note": str, "toc": str, "offset": int},   # gemeinsame Zusatzinfos
@@ -344,8 +346,8 @@ LOCK, POOL # RLock, ThreadPoolExecutor(max_workers=2)
 | `ocr` | str | Ergebnis der OCR-Entscheidung |
 | `how` | str | „KI“ oder „Heuristik (…)“ |
 | `detected` | str | „ein Song“ oder „mehrere“ |
-| `mode` | str | `auto`, `single`, `multi`, `book` (ganzes Heft) |
-| `book`, `book_name` | str | Modus `book`: Kennung und Name des BlechWiki-Hefts (leer = aus dem Dateinamen raten) |
+| `mode` | str | Songerkennung, abgeleitet aus dem Fall (`song_mode`): `single`, in `multi` `book` (BlechWiki-Heft) oder `multi` (ohne Heft oder BlechWiki abgeschaltet) |
+| `book`, `book_name` | str | Fall `multi`: Kennung und Name des BlechWiki-Hefts (leer = aus dem Dateinamen raten, `-` = ohne Heft) |
 | `info` | str | Hinweiszeile der Analyse (Heft-Zuordnung, Heft-Vorschlag) |
 | `ctx` | dict | **dieselbe Instanz wie `STATE["ctx"]`** (siehe 14) |
 | `songs` | list | Songs (10.3) |
@@ -401,15 +403,15 @@ Alles unter `http://127.0.0.1:8765`. JSON, keine Authentifizierung (nur lokal).
 | `POST /api/settings` | Einstellungen speichern (nur bekannte Schlüssel) |
 | `POST /api/db/scan` | Datenbanken neu suchen |
 | `POST /api/db/select` | Datenbank wählen, kopieren, lesen, `last_db` speichern |
-| `POST /api/upload` | PDFs hochladen (multipart, Feld `files`) |
+| `POST /api/upload` | PDFs hochladen (multipart, Feld `files`). 400 ohne gewählten Fall und im Fall `multi` bei mehr als einer PDF |
 | `PUT /api/item/{id}/songs` | Songs eines Eintrags ersetzen (prüft Namen, Duplikate) |
-| `PUT /api/item/{id}/ctx` | Songmodus (`mode`) eines Eintrags, Zusatzinfos |
+| `PUT /api/item/{id}/ctx` | Heft eines Eintrags (`book`, `book_name`, `-` = ohne Heft), Zusatzinfos |
 | `POST /api/item/{id}/reanalyze` | Eintrag neu analysieren |
 | `DELETE /api/item/{id}` | Eintrag entfernen |
 | `POST /api/move` | Reihenfolge ändern (`id`, `dir` = up/down) |
 | `PUT /api/ctx` | gemeinsame Zusatzinfos setzen |
 | `POST /api/reanalyze_all` | alle fertigen Einträge neu analysieren |
-| `POST /api/run/options` | Modus (`mode`) und Dateiname (`merge_name`) setzen |
+| `POST /api/run/options` | Fall (`mode`) und Dateiname (`merge_name`) setzen. 400 bei `multi` mit mehr als einer Datei; analysiert neu, wenn sich die Songerkennung ändert |
 | `POST /api/apply_all` | Wert in allen Songs ergänzen (`field`, `value`) |
 | `POST /api/apply_profile` | Profil auf alle Songs anwenden (`name`) |
 | `POST /api/pick` | Ordner- oder Dateidialog öffnen (`kind` = dir/file, `initial`) |
@@ -449,8 +451,8 @@ Jede Stufe ist optional. Jeder Fehler einer höheren Stufe führt zur niedrigere
 - **Inhaltsverzeichnis mit Seitenzahlen** und genau einer PDF: Songs mit Bereich bis zur nächsten Startseite. Die Seitenverschiebung wird addiert.
 - **Inhaltsverzeichnis nur mit Titeln:** Jeder Titel wird per `best_page_for` (unscharf, Reihenfolge erzwungen) im Text gesucht. Nicht gefundene Titel werden bei genau einer PDF als Songs ohne Seiten angehängt (Konfidenz 0,3), bei mehreren PDFs ignoriert.
 - **Album:** Der bereinigte Dateiname (Heftname) kommt in `albums`.
-- Ohne Verzeichnis gilt „ein Song“ (12.2). Für komplette Hefte gibt es den Modus „ganzes Heft“ (12.10).
-- Der Modus „ein Song“ eines Eintrags fasst Mehrfach-Ergebnisse zusammen (`collapse_single`), „mehrere“ erzwingt nichts.
+- Ohne Verzeichnis gilt „ein Song“ (12.2). Im Fall `multi` wird zuerst das BlechWiki-Heft versucht (12.10).
+- In den Fällen `each`, `onesong` und `merge` fasst `collapse_single` Mehrfach-Ergebnisse zu einem Song zusammen, im Fall `multi` wird nichts erzwungen.
 
 ### 12.5 Arrangeur-Regel
 
@@ -490,7 +492,7 @@ BlechWiki (www.blechwiki.de) hat keine offizielle Schnittstelle. Genutzt werden 
 
 **Netz:** Zeitlimit 8 s, Antworten 30 Tage im Zwischenspeicher `work/blechwiki_cache.json`. Nach einem Netzfehler wird 60 s lang nicht neu versucht. Fehler brechen die Analyse nie ab. Abschaltbar mit `use_blechwiki`.
 
-### 12.10 Ganzes Heft (`heft_songs`, Modus `book`)
+### 12.10 Ganzes Heft (`heft_songs`, Fall `multi`, Songmodus `book`)
 
 Für PDFs, die ein komplettes Heft enthalten. KI und Heuristik werden übersprungen, die Inhaltsliste des Hefts aus BlechWiki ist die Grundlage.
 
@@ -525,7 +527,7 @@ Schlägt der Modus fehl (kein Heft, nicht erreichbar, kein Titel im Text), läuf
 | BlechWiki-Abgleich fest im Code, nicht über die KI | Nachvollziehbar und ohne Abo nutzbar. Übernommen wird nur ein eindeutiger Satz; sonst ein Hinweis. Die Besetzung hängt vom konkreten Satz ab, ein Titel allein reicht nicht. |
 | Profile und „Für alle“ ergänzen nur | Verhindert den Verlust von Werten. |
 | `custom` = Besetzung, nur wenn vorhanden | Nicht raten. Der Wert kommt aus BlechWiki, wenn der Satz eindeutig ist. |
-| Ein Modus pro Lauf | Einfachere Oberfläche. Ein weiterer Lauf ist jederzeit möglich. |
+| Ein Fall pro Lauf, vor dem Hochladen gewählt, kein Schalter pro PDF | Einfachere Oberfläche ohne unsinnige Kombinationen (früher Lauf-Modus × Songmodus pro PDF). Ein weiterer Lauf ist jederzeit möglich. |
 | Lauf im Arbeitsspeicher | Einfachheit. Nutzer ist allein, Läufe sind kurz. |
 | Kein Frontend-Framework, eine HTML-Datei | Keine Build-Kette, einfache Weitergabe. |
 | Start über `launcher.pyw`, App-Fenster mit eigenem Browserprofil | Soll sich wie ein Desktop-Programm anfühlen: keine Konsole, keine Tabs, ein eigenes Symbol. Das eigene Profil erzwingt eine eigene Browserinstanz, deren Ende das Ende des Programms anzeigt. Rückfall ohne Edge/Chrome: Standardbrowser und Ende nach Leerlauf. |
@@ -610,3 +612,5 @@ Schlägt der Modus fehl (kein Heft, nicht erreichbar, kein Titel im Text), läuf
 | Dezember 2026 | Korrekturen aus der Code-Analyse (Upload-Reihenfolge, Konfidenz, KI ohne Werkzeuge, Sperren, `lifespan`, Grundtests). |
 | Dezember 2026 | Start ohne Konsole als App-Fenster (`launcher.pyw`), Verknüpfungen, Programmsymbol, `/api/ping`. |
 | Dezember 2026 | Modus umbenannt in „Ein Song aus mehreren PDFs“, Ergebnis-Tabelle des Modus editierbar (`PUT`/`DELETE /api/combined`). |
+| Dezember 2026 | Oberfläche nach vier Fällen: Fallwahl vor dem Hochladen, Songmodus pro PDF entfällt (`song_mode`), Fall `multi` mit genau einer PDF und Heft-Auswahl, eine Tabelle für einzelne PDFs und Sammel-PDF, Übersicht entfällt. Tests in `tests/test_cases.py`. |
+| Dezember 2026 | Optik: Schritte ① bis ④, Kernspalten mit Schalter „Alle Felder“, fixierte Datei- und Titelspalte, Hinweis-Abzeichen nach Art, gelbe unsichere Felder, feste Ausgabe-Leiste mit Zusammenfassung, Werkzeuge und Datenbank in der Kopfzeile. |

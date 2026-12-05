@@ -51,7 +51,15 @@ LOCK = threading.RLock()
 POOL = ThreadPoolExecutor(max_workers=2)
 TEXTS = {}  # item-id -> Liste Seitentexte
 LIB = dbread.empty_library("Noch nicht geladen")
-STATE = {"ver": 0, "libver": 0, "items": [], "merge": False, "merge_name": "", "mode": "each",
+# Fall des Laufs (STATE["mode"]), vor dem Hochladen zu waehlen, keine Mischung:
+#   each    = mehrere einzelne PDFs, je ein Song
+#   onesong = mehrere PDFs ergeben einen Song
+#   multi   = genau eine PDF mit mehreren Songs (Heft aus BlechWiki oder Inhaltsverzeichnis)
+#   merge   = mehrere PDFs (je ein Song) zu einer Sammel-PDF mit CSV verbinden
+#   ""      = noch kein Fall gewaehlt
+RUN_MODES = ("each", "onesong", "multi", "merge")
+NO_BOOK = "-"  # item["book"]: Fall multi ohne BlechWiki-Heft analysieren
+STATE = {"ver": 0, "libver": 0, "items": [], "merge": False, "merge_name": "", "mode": "",
          "db": {"selected": "", "msg": "", "dbs": []}, "done": [],
          "ctx": {"note": "", "toc": "", "offset": 0},
          "combined_edit": None}  # Modus onesong: vom Nutzer angepasster Song (None = aus den Dateien berechnet)
@@ -738,8 +746,16 @@ def heft_songs(item, texts):
     return [s for _, s in songs]
 
 
+def song_mode(item):
+    """Songerkennung pro PDF, abgeleitet aus dem Fall des Laufs: "single", "book" oder "multi"."""
+    if STATE.get("mode") == "multi":
+        use_book = SETTINGS.get("use_blechwiki", True) and item.get("book") != NO_BOOK
+        return "book" if use_book else "multi"
+    return "single"
+
+
 def heft_hint(item):
-    # Im Modus "automatisch": viele Seiten und Dateiname passt zu einem BlechWiki-Heft -> Hinweis
+    # Fall "einzelne PDFs": viele Seiten und Dateiname passt zu einem BlechWiki-Heft -> Hinweis
     if not SETTINGS.get("use_blechwiki", True) or item["npages"] < 6:
         return
     try:
@@ -748,13 +764,13 @@ def heft_hint(item):
         return
     if g and g[2] >= 0.8:
         item["info"] = (f"Sieht aus wie das Heft \u00bb{g[1]}\u00ab aus BlechWiki. "
-                        "Songs: \u00bbganzes Heft\u00ab w\u00e4hlen, um alle St\u00fccke zuzuordnen.")
+                        "F\u00fcr alle St\u00fccke des Hefts den Fall \u00bbEine PDF mit mehreren Songs\u00ab w\u00e4hlen.")
 
 
 def analyze(item):
     texts = TEXTS.get(item["id"], [])
     n = item["npages"]
-    mode = item["mode"]
+    mode = item["mode"] = song_mode(item)
     item["info"] = ""
     songs, how = None, "Heuristik"
     if mode == "book":
@@ -781,7 +797,7 @@ def analyze(item):
         bw = enrich_blechwiki(item, songs)
         if bw:
             how += " \u00b7 " + bw
-        if mode == "auto" and len(songs) <= 1:
+        if mode == "single" and STATE.get("mode") == "each":
             heft_hint(item)
     for s in songs:
         if not s["pages"] and len(songs) == 1:
@@ -864,6 +880,8 @@ def song_row(s, shift=0, n=None):
 
 def validate_run():
     errs = []
+    if STATE.get("mode") == "onesong":  # nur der zusammengefasste Song wird geschrieben
+        return [] if combined_song()["title"].strip() else ["Der Song hat keinen Titel"]
     for it in STATE["items"]:
         for i, s in enumerate(it["songs"], 1):
             if not s["title"].strip():
@@ -1127,10 +1145,13 @@ def db_select(body: dict):
 async def upload(files: list[UploadFile] = File(...)):
     # Erst alle Eintraege anlegen, dann verarbeiten: heuristic() prueft len(STATE["items"]),
     # um zu erkennen, ob mehrere PDFs im Lauf sind.
+    if STATE.get("mode") not in RUN_MODES:
+        raise HTTPException(400, "Bitte zuerst oben den Fall w\u00e4hlen")
+    pdfs = [f for f in files if f.filename.lower().endswith(".pdf")]
+    if STATE["mode"] == "multi" and (len(pdfs) > 1 or STATE["items"]):
+        raise HTTPException(400, "Im Fall \u00bbEine PDF mit mehreren Songs\u00ab geht genau eine PDF")
     new = []
-    for f in files:
-        if not f.filename.lower().endswith(".pdf"):
-            continue
+    for f in pdfs:
         iid = uuid.uuid4().hex[:8]
         dst = UPLOADS / f"{iid}_{safe_name(f.filename)}"
         dst.write_bytes(await f.read())
@@ -1141,7 +1162,7 @@ async def upload(files: list[UploadFile] = File(...)):
             dst.unlink(missing_ok=True)
             continue
         it = {"id": iid, "name": f.filename, "path": str(dst), "npages": n, "status": "wartet", "msg": "",
-              "ocr": "", "how": "", "detected": "", "mode": "auto", "textpdf": "", "info": "",
+              "ocr": "", "how": "", "detected": "", "mode": song_mode({}), "textpdf": "", "info": "",
               "book": "", "book_name": "",
               "ctx": STATE["ctx"], "songs": []}
         new.append(it)
@@ -1170,9 +1191,7 @@ def put_songs(iid: str, body: dict):
 def put_ctx(iid: str, body: dict):
     it = find_item(iid)
     it["ctx"].update({k: body[k] for k in ("note", "toc", "offset") if k in body})
-    if "mode" in body:
-        it["mode"] = body["mode"]
-    if "book" in body:  # Modus "ganzes Heft": gewaehltes BlechWiki-Heft
+    if "book" in body:  # Fall multi: gewaehltes BlechWiki-Heft oder NO_BOOK
         it["book"], it["book_name"] = str(body["book"] or ""), str(body.get("book_name") or "")
     return {"ok": True}
 
@@ -1251,9 +1270,22 @@ def move(body: dict):
 
 @app.post("/api/run/options")
 def run_options(body: dict):
-    STATE["mode"] = body.get("mode") or ("merge" if body.get("merge") else "each")
-    STATE["merge"] = STATE["mode"] != "each"
+    mode = body.get("mode") or STATE.get("mode") or ""
+    if mode not in RUN_MODES:
+        raise HTTPException(400, "Unbekannter Fall")
+    if mode == "multi" and len(STATE["items"]) > 1:
+        raise HTTPException(400, "Der Fall \u00bbEine PDF mit mehreren Songs\u00ab geht nur mit genau einer PDF. "
+                                 "Bitte erst die \u00fcbrigen Dateien entfernen.")
+    old = STATE.get("mode")
+    STATE["mode"] = mode
+    STATE["merge"] = mode in ("merge", "onesong")
     STATE["merge_name"] = body.get("merge_name", "")
+    if old != mode:
+        # Songerkennung haengt am Fall: bei Wechsel von oder nach multi neu analysieren
+        for it in list(STATE["items"]):
+            if it["mode"] != song_mode(it) and it["status"] in ("bereit", "fehler"):
+                reanalyze(it["id"])
+        bump()
     return {"ok": True}
 
 
@@ -1316,8 +1348,7 @@ def run_reset():
     STATE["done"] = []
     STATE["merge"], STATE["merge_name"] = False, ""
     STATE["ctx"].update({"note": "", "toc": "", "offset": 0})
-    STATE["mode"] = "each"
-    STATE["combined_edit"] = None
+    STATE["combined_edit"] = None  # der gewaehlte Fall bleibt fuer den naechsten Lauf
     TEXTS.clear()
     load_db(STATE["db"]["selected"])  # frische Kopie fuer den naechsten Lauf
     bump()
