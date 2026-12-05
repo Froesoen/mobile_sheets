@@ -1051,8 +1051,12 @@ def write_pdf_meta(src, dst, s):
     meta.update({"/" + k: v for k, v in custom.items() if v})
     w.add_metadata(meta)
     if SETTINGS.get("pdf_meta_xmp", True):
-        fields = "".join(f"<pdfx:{k}>{escape(v)}</pdfx:{k}>" for k, v in custom.items() if v)
-        title = escape(std["Title"])
+        # MobileSheets liest das XMP-Paket als Latin-1 statt UTF-8 ("BlÃ¤serkreis"). Nicht-ASCII-Zeichen daher
+        # als XML-Zeichenreferenzen (&#228;) schreiben: das Paket ist reines ASCII und unter jeder Kodierung gleich.
+        def xml(v):
+            return escape(v).encode("ascii", "xmlcharrefreplace").decode("ascii")
+        fields = "".join(f"<pdfx:{k}>{xml(v)}</pdfx:{k}>" for k, v in custom.items() if v)
+        title = xml(std["Title"])
         packet = ('<?xpacket begin="\ufeff" id="W5M0MpCehiHzreSzNTczkc9d"?>'
                   '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
                   '<rdf:Description rdf:about="" xmlns:pdfx="http://ns.adobe.com/pdfx/1.3/" '

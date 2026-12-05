@@ -221,7 +221,7 @@ Regeln:
 - **Namen** (Komponisten, Künstler) in der Form „Vorname Nachname“. „Nachname, Vorname“ wird beim Prüfen automatisch gedreht. Weicht die Schreibweise in der Datenbank ab, erscheint ein Hinweis, die Zielform bleibt.
 - **Künstler** enthält nur Arrangeure (Kapitel 12.5). Der Verlag wird ignoriert.
 - **Besetzung** (`custom`) stammt aus BlechWiki (Kapitel 12.9) oder von dir, zum Beispiel `2+3` oder `2+2|3+2`. Leer lassen, wenn unbekannt. In den PDF-Metadaten steht der Wert unverändert.
-- **PDF-Metadaten:** Mehrfachwerte kommagetrennt (einstellbar). Die Standardfelder `Title`, `Author`, `Subject`, `Keywords` werden immer geschrieben, auch leer, damit Altwerte (zum Beispiel ein Scanner-Autor) verschwinden. Die übrigen Felder nur, wenn sie Werte haben. Zusätzlich schreibt das Tool ein XMP-Paket mit `dc:title` und den Zusatzfeldern im Namensraum `pdfx` (`http://ns.adobe.com/pdfx/1.3/`).
+- **PDF-Metadaten:** Mehrfachwerte kommagetrennt (einstellbar). Die Standardfelder `Title`, `Author`, `Subject`, `Keywords` werden immer geschrieben, auch leer, damit Altwerte (zum Beispiel ein Scanner-Autor) verschwinden. Die übrigen Felder nur, wenn sie Werte haben. Zusätzlich schreibt das Tool ein XMP-Paket mit `dc:title` und den Zusatzfeldern im Namensraum `pdfx` (`http://ns.adobe.com/pdfx/1.3/`). MobileSheets liest die Zusatzfelder aus dem XMP-Paket, dekodiert es aber als Latin-1 statt UTF-8 (aus „Bläserkreis“ wurde „BlÃ¤serkreis“). Nicht-ASCII-Zeichen stehen im XMP deshalb als XML-Zeichenreferenzen (`Bl&#228;serkreis`), das Paket ist reines ASCII. Am MobileSheets-Rechner bestätigt. Im Info-Dictionary bleiben die Werte normal kodiert.
 
 ---
 
@@ -576,7 +576,7 @@ Schlägt der Modus fehl (kein Heft, nicht erreichbar, kein Titel im Text), läuf
 
 **Entwicklungsablauf**
 - Das Projekt entstand bisher über Patch-Skripte (`patch_v2.py` bis `patch_v7.py`), die Textstellen ersetzen und bei nicht eindeutigen Ankern abbrechen. Mit dem Git-Repository sind direkte Änderungen an den Dateien vorzuziehen. Danach diese README und `docs/ZIELBILD.md` anpassen.
-- Grundtests: in `ms_import/` `python -m unittest discover tests` (Seitenangaben, Namen, zusammengefasster Song mit Export, Kopie von `/api/state`). Sie ersetzen nicht den Praxistest: `python -m uvicorn app:app`, eine Test-PDF hochladen, Ausgabe kontrollieren. Für Metadaten `python check_meta.py datei.pdf` (liest Info-Dictionary und XMP mit `pypdf`) oder `exiftool`.
+- Grundtests: in `ms_import/` `python -m unittest discover tests` (Seitenangaben, Namen, zusammengefasster Song mit Export, Umlaute im XMP, Kopie von `/api/state`). Sie ersetzen nicht den Praxistest: `python -m uvicorn app:app`, eine Test-PDF hochladen, Ausgabe kontrollieren. Für Metadaten `python check_meta.py datei.pdf` (liest Info-Dictionary und XMP mit `pypdf`) oder `exiftool`.
 - Wo FastAPI oder PyMuPDF fehlen (zum Beispiel in einer Sandbox), lassen sich reine Funktionen (`heuristic`, `check_song`, `name_sim`, `write_pdf_meta`, `dbread.read_library`) mit Stub-Modulen testen.
 - Die Ausgabe von MobileSheets (Import, Mehrfachwerte, Feldnamen) lässt sich nur am MobileSheets-Rechner prüfen. Das Verhalten ist aus Forenbeiträgen abgeleitet, nicht dokumentiert.
 
