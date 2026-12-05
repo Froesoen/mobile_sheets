@@ -35,31 +35,33 @@ dialog label{display:block;margin:6px 0 2px;font-size:13px}dialog input,dialog s
 @keyframes mv{to{background-position:28px 0}}
 .spin{display:inline-block;width:12px;height:12px;border:2px solid #9ca3af;border-top-color:#2563eb;border-radius:50%;animation:rot .8s linear infinite;vertical-align:middle}
 @keyframes rot{to{transform:rotate(360deg)}}
+#casebar{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:10px}
+.case{text-align:left;padding:10px 12px;border:2px solid #d1d5db;border-radius:8px;background:#fff}
+.case b{display:block;font-size:14px;margin-bottom:2px}.case span{font-size:12px;color:#4b5563}
+.case.sel{border-color:#2563eb;background:#eff6ff}
+.case:disabled{opacity:.45;cursor:not-allowed}
+#drop.full{display:none}
 </style></head><body>
 <header><h1>MobileSheets-Import</h1><span id="tools"></span><button onclick="openSettings()">Einstellungen</button></header>
 <main>
 <div class="bar" id="dbbar"></div>
-<div id="drop" onclick="document.getElementById('fi').click()">PDFs hierher ziehen oder klicken zum Auswählen
+<div id="casebar"></div>
+<div id="nocase" style="color:#6b7280;margin:0 0 10px 2px">Bitte zuerst wählen, was importiert werden soll. Danach erscheint die Ablagefläche.</div>
+<div id="drop" onclick="document.getElementById('fi').click()"><span id="droptxt">PDFs hierher ziehen oder klicken zum Auswählen</span>
  <input id="fi" type="file" accept=".pdf" multiple hidden></div>
 
 <div class="bar" id="progbar" style="display:none"></div>
-<div class="item" style="padding:6px 12px"><details id="ctxd"><summary><b>Zusatzinfos für die KI / Inhaltsverzeichnis</b> (gilt für alle Dateien dieses Laufs)</summary>
+<div class="item" id="ctxbox" style="padding:6px 12px"><details id="ctxd"><summary><b>Zusatzinfos für die KI</b> <span id="ctxsum"></span></summary>
  <label>Hinweis (z. B. Heft, Besetzung, Quelle)</label><input id="c-note" style="width:100%;box-sizing:border-box" onchange="ctxAll()">
- <label>Inhaltsverzeichnis (eine Zeile pro Stück, optional mit Seitenzahl am Ende)</label><textarea id="c-toc" rows="5" onchange="ctxAll()"></textarea>
- <label>Seitenverschiebung (Druckseite 1 = PDF-Seite 1 + Wert)</label><input id="c-off" type="number" style="width:80px" onchange="ctxAll()">
- <p style="margin:6px 0"><button onclick="reanalyzeAll()">Alle neu analysieren (überschreibt die Tabellen)</button>
- <span style="color:#6b7280">Bei mehreren PDFs dient das Verzeichnis nur dem Titelabgleich. Seitenzahlen daraus gelten nur bei genau einer PDF.</span></p></details></div>
-<details open class="item" id="sumd" style="padding:6px 12px"><summary><b>Übersicht aller Stücke</b> <span id="sumcnt"></span></summary>
- <style>#sumtab td{padding:2px 6px}#sumtab a{color:#1d4ed8}</style><div class="tablewrap"><table id="sumtab"></table></div></details>
+ <div id="ctx-multi">
+ <label>Inhaltsverzeichnis (eine Zeile pro Stück, optional mit Seitenzahl am Ende). Wird nur ohne BlechWiki-Heft genutzt.</label><textarea id="c-toc" rows="5" onchange="ctxAll()"></textarea>
+ <label>Seitenverschiebung (Druckseite 1 = PDF-Seite 1 + Wert)</label><input id="c-off" type="number" style="width:80px" onchange="ctxAll()"></div>
+ <p style="margin:6px 0"><button onclick="reanalyzeAll()">Neu analysieren (überschreibt die Tabelle)</button></p></details></div>
 <div id="items"></div>
 <div class="bar" id="allbar"></div>
-<div class="bar">
- <b>Lauf:</b>
- <label><input type="radio" name="merge" value="each" checked onchange="runOpts()"> Einzelne PDFs</label>
- <label><input type="radio" name="merge" value="merge" onchange="runOpts()"> Eine PDF mit mehreren Songs</label>
- <label><input type="radio" name="merge" value="onesong" onchange="runOpts()"> Ein Song aus mehreren PDFs</label>
- <input id="mname" placeholder="Name der zusammengefügten Datei" style="display:none;width:260px" oninput="nameTouched=this.value!==''" onchange="runOpts()">
- <span style="color:#6b7280">Reihenfolge mit ↑ ↓ an den Dateien.</span> <span id="modehint" style="color:#b45309"></span>
+<div class="bar" id="namebar" style="display:none">
+ <b>Dateiname:</b> <input id="mname" style="width:300px" oninput="nameTouched=this.value!==''" onchange="runOpts()">
+ <span id="modehint" style="color:#6b7280"></span>
 </div>
 <div class="item" id="resbox" style="display:none;padding:6px 12px"><b>Ergebnis: Dieser Song wird geschrieben</b>
  <div style="margin:4px 0;color:#374151">Datei: <span id="resfile"></span></div>
@@ -85,8 +87,15 @@ async function poll(){try{const s=await api("/api/state");S=s;renderResult();
  else if(pending&&!(document.activeElement&&document.activeElement.closest("#items"))){ver=s.ver;pending=false;render()}
 }catch(e){}}
 setInterval(poll,1500);poll();
-function render(){renderTools();renderDb();renderAll();renderItems();renderProg();renderCtx();renderSummary();
- $("mname").style.display=S.merge?"":"none";document.querySelectorAll('input[name=merge]').forEach(r=>r.checked=(r.value==(S.mode||"each")));$("mname").value=S.merge_name||"";syncName();
+const CASES=[["each","Einzelne PDFs","Mehrere PDFs, jede ist ein Song. Ausgabe: Metadaten in der PDF."],
+ ["onesong","Ein Song aus mehreren PDFs","Zum Beispiel mehrere Stimmen eines Stücks. Ausgabe: eine PDF."],
+ ["multi","Eine PDF mit mehreren Songs","Genau eine PDF, z. B. ein ganzes Heft. Ausgabe: PDF + CSV."],
+ ["merge","Mehrere PDFs zu einer Sammel-PDF","Jede PDF ist ein Song, alle werden verbunden. Ausgabe: PDF + CSV."]];
+function render(){renderTools();renderDb();renderCases();renderAll();renderItems();renderProg();renderCtx();
+ const m=S.mode;$("namebar").style.display=(m=="merge"||m=="onesong")?"":"none";
+ $("mname").placeholder=m=="onesong"?"leer = Titel des Songs":"Name der Sammel-PDF";
+ $("modehint").textContent=m=="onesong"?"Folgt dem Titel, bis du ihn änderst.":"";
+ if(document.activeElement!==$("mname"))$("mname").value=S.merge_name||"";syncName();
  if(S.done.length)$("msg").textContent="Geschrieben:\n"+S.done.map(w=>(w.startsWith("Hinweis")?"⚠ ":"✔ ")+w).join("\n")}
 function renderTools(){const t=S.tools,b=(n,o)=>`<span class="${o?'ok':'bad'}">${n}: ${o?'ok':'fehlt'}</span>`;
  $("tools").innerHTML=b("Tesseract",t.tesseract)+" · "+b("Ghostscript",t.ghostscript)+" · "+b("Claude",t.claude)+" · "+b("pypdf",t.pypdf)+" · Bibliothek: "+esc(S.lib_source)}
@@ -94,6 +103,20 @@ function renderDb(){const d=S.db;let o=`<option value="">(keine DB – ohne Abgl
  $("dbbar").innerHTML=`<b>Datenbank:</b><select id="dbsel" onchange="selDb(this.value)">${o}</select><button onclick="rescan()">Suchen</button><button onclick="selDb($('dbsel').value)">Neu kopieren</button><span>${esc(d.msg)}</span>`}
 async function selDb(p){$("dbbar").style.opacity=.5;await api("/api/db/select","POST",{path:p});$("dbbar").style.opacity=1;poll()}
 async function rescan(){await api("/api/db/scan","POST");poll()}
+function renderCases(){const m=S.mode,n=S.items.length;
+ $("casebar").innerHTML=CASES.map(([v,t,d])=>`<button class="case ${m==v?'sel':''}" ${v=="multi"&&n>1?'disabled title="Geht nur mit genau einer PDF"':''} onclick="setCase('${v}')"><b>${t}</b><span>${d}</span></button>`).join("");
+ $("nocase").style.display=m?"none":"";
+ const d=$("drop");d.style.display=m?"":"none";d.classList.toggle("full",m=="multi"&&n>0);
+ $("fi").multiple=m!="multi";
+ $("droptxt").textContent=m=="multi"?"Eine PDF hierher ziehen oder klicken zum Auswählen":m=="onesong"?"Die PDFs des Songs hierher ziehen oder klicken zum Auswählen":"PDFs hierher ziehen oder klicken zum Auswählen";
+ $("ctxbox").style.display=m?"":"none";$("ctx-multi").style.display=m=="multi"?"":"none";
+ $("ctxsum").textContent=m=="multi"?"/ Inhaltsverzeichnis":"";
+ $("allbar").style.display=m&&m!="onesong"?"":"none"}
+async function setCase(v){if(v==S.mode)return;
+ if(v=="multi"&&S.items.length>1){alert("Dieser Fall geht nur mit genau einer PDF. Bitte erst die übrigen Dateien entfernen.");return}
+ if(v!="onesong"&&!nameTouched)$("mname").value="";
+ try{await api("/api/run/options","POST",{mode:v,merge_name:$("mname").value})}catch(e){alert(e.message);return}
+ ver=-1;poll()}
 function renderAll(){const prof=Object.keys(S.profiles||{});
  $("allbar").innerHTML=`<b>Für alle Songs ergänzen:</b><select id="af">${F.map(f=>`<option value="${f}" ${f=="setlists"?"selected":""}>${L[f]}</option>`).join("")}</select>
  <input id="av" list="dl-all" placeholder="Wert(e), mit | trennen" style="width:260px" onfocus="fillDl()"><button onclick="applyAll()">Für alle übernehmen</button>
@@ -102,8 +125,38 @@ function renderAll(){const prof=Object.keys(S.profiles||{});
 function fillDl(){const f=$("af").value;$("dl-all").innerHTML=(LIB[f]||[]).slice(0,500).map(v=>`<option value="${esc(v)}">`).join("")}
 async function applyAll(){const v=$("av").value.trim();if(!v)return;await api("/api/apply_all","POST",{field:$("af").value,value:v});$("av").value="";poll()}
 async function applyProfile(){const n=$("pf").value;if(n){await api("/api/apply_profile","POST",{name:n});poll()}}
-function renderItems(){$("items").innerHTML=S.items.map((it,i)=>itemHtml(it,i)).join("")||"<p style='color:#6b7280'>Noch keine Dateien.</p>";
- S.items.forEach(it=>{const tb=$("tb-"+it.id);if(tb)tb.querySelectorAll("tr[data-i]").forEach(()=>{})})}
+const ST={wartet:"wartet",ocr:"OCR läuft …",analyse:"Analyse läuft …",bereit:"bereit",fehler:"Fehler"};
+const isBusy=it=>["wartet","ocr","analyse"].includes(it.status);
+function stHtml(it){return (isBusy(it)?'<span class="spin"></span> ':'')+`<span class="st ${it.status}">${ST[it.status]||esc(it.status)}</span>`}
+function renderItems(){const m=S.mode;
+ if(!m){$("items").innerHTML="";return}
+ if(!S.items.length){$("items").innerHTML="<p style='color:#6b7280'>Noch keine Dateien.</p>";return}
+ $("items").innerHTML=m=="multi"?S.items.map((it,i)=>itemHtml(it,i)).join(""):m=="onesong"?filesHtml():rowsHtml()}
+// Fall "einzelne PDFs" und "Sammel-PDF": eine Tabelle, eine Zeile pro PDF (= ein Song)
+function rowsHtml(){const m=S.mode,ord=m=="merge";
+ const rows=S.items.map((it,i)=>{const s=it.songs[0]||{},k=0,dis=isBusy(it)||!it.songs.length?"disabled":"";
+  const hint=[...(s.warn||[])];if(it.info)hint.unshift(it.info);if(it.msg)hint.unshift(it.msg);
+  return `<tr id="r-${it.id}-${k}" class="${s.dup?'dup':''}">
+  ${ord?`<td style="white-space:nowrap"><button class="mini" onclick="mv('${it.id}','up')">↑</button><button class="mini" onclick="mv('${it.id}','down')">↓</button></td>`:""}
+  <td style="white-space:nowrap;padding:2px 6px" title="${esc([it.ocr,it.how].filter(Boolean).join(" · "))}">${esc(it.name)} <span style="color:#6b7280">(${it.npages} S.)</span> ${stHtml(it)}</td>
+  <td><input class="t" ${dis} value="${esc(s.title)}" onchange="ed('${it.id}',${k},'title',this.value)"></td>
+  ${F.map(f=>`<td><input ${dis} list="dl-${f}" onfocus="dl(this,'${f}')" value="${esc(s[f])}" onchange="ed('${it.id}',${k},'${f}',this.value)"></td>`).join("")}
+  ${ord?"":`<td style="padding:2px 6px;white-space:nowrap">${it.out=="meta"?"Metadaten in PDF":"PDF + CSV"}</td>`}
+  <td class="warn" id="w-${it.id}-${k}">${esc(hint.join(" · "))}</td>
+  <td style="white-space:nowrap"><button class="mini" title="Neu analysieren" onclick="reanalyze('${it.id}')">↻</button> <button class="mini" title="Entfernen" onclick="delItem('${it.id}')">✕</button></td></tr>`}).join("");
+ return `<div class="item"><div class="ih"><span class="name">${ord?"Stücke der Sammel-PDF (Reihenfolge mit ↑ ↓)":"Stücke"}</span><span>${S.items.length} PDFs = ${S.items.length} Songs</span></div>
+  <div class="tablewrap"><table><thead><tr>${ord?"<th></th>":""}<th>Datei</th><th>Titel*</th>
+  ${F.map(f=>`<th>${L[f]} <button class="mini" title="Wert der ersten Zeile für alle Songs übernehmen" onclick="copyFirst('${f}')">⇉</button></th>`).join("")}
+  ${ord?"":"<th>Ausgabe</th>"}<th>Hinweise</th><th></th></tr></thead><tbody>${rows}</tbody></table></div></div>`}
+// Fall "ein Song aus mehreren PDFs": nur die Dateien, der Song steht im Ergebnis-Block
+function filesHtml(){let p=0;
+ const rows=S.items.map(it=>{const a=p+1;p+=it.npages;return `<tr>
+  <td style="white-space:nowrap"><button class="mini" onclick="mv('${it.id}','up')">↑</button><button class="mini" onclick="mv('${it.id}','down')">↓</button></td>
+  <td style="padding:2px 6px">${esc(it.name)}</td><td style="padding:2px 6px">${a}-${p}</td><td style="padding:2px 6px">${stHtml(it)}</td>
+  <td style="padding:2px 6px;color:#6b7280">${esc((it.songs[0]||{}).title||"")}</td>
+  <td><button class="mini" title="Neu analysieren" onclick="reanalyze('${it.id}')">↻</button> <button class="mini" title="Entfernen" onclick="delItem('${it.id}')">✕</button></td></tr>`}).join("");
+ return `<div class="item"><div class="ih"><span class="name">Dateien des Songs (Reihenfolge mit ↑ ↓)</span><span>${S.items.length} PDFs, ${p} Seiten</span></div>
+  <div class="tablewrap"><table><thead><tr><th></th><th>Datei</th><th>Seiten im Ergebnis</th><th>Status</th><th>Erkannter Titel</th><th></th></tr></thead><tbody>${rows}</tbody></table></div></div>`}
 function itemHtml(it,idx){const busy=["wartet","ocr","analyse"].includes(it.status);
  const rows=it.songs.map((s,k)=>`<tr data-i="${k}" class="${s.dup?'dup':''}" id="r-${it.id}-${k}">
   <td><button class="mini" onclick="delSong('${it.id}',${k})">–</button></td>
@@ -112,12 +165,11 @@ function itemHtml(it,idx){const busy=["wartet","ocr","analyse"].includes(it.stat
   ${F.map(f=>`<td><input list="dl-${f}" onfocus="dl(this,'${f}')" value="${esc(s[f])}" onchange="ed('${it.id}',${k},'${f}',this.value)"></td>`).join("")}
   <td class="warn" id="w-${it.id}-${k}">${esc((s.warn||[]).join(" · "))}</td></tr>`).join("");
  return `<div class="item" id="it-${it.id}"><div class="ih">
-  <button class="mini" onclick="mv('${it.id}','up')">↑</button><button class="mini" onclick="mv('${it.id}','down')">↓</button>
   <span class="name">${esc(it.name)}</span><span>${it.npages} S.</span>${busy?'<span class="spin"></span> <span class="pb busy" style="width:140px"><i style="width:100%"></i></span> ':''}<span class="st ${it.status}">${({wartet:"wartet",ocr:"OCR läuft …",analyse:"Analyse läuft …",bereit:"bereit",fehler:"Fehler"})[it.status]||it.status}</span>
   <span style="color:#6b7280">${esc(it.ocr)} ${it.how?'· '+esc(it.how):''} ${it.detected?'· erkannt: '+esc(it.detected):''}</span>
   <span style="flex:1"></span>
-  Songs: <select onchange="setMode('${it.id}',this.value)">${[["auto","automatisch"],["single","ein Song"],["multi","mehrere Songs"],["book","ganzes Heft (BlechWiki)"]].map(([v,t])=>`<option value="${v}" ${it.mode==v?'selected':''}>${t}</option>`).join("")}</select>
-  ${it.mode=="book"?`Heft: <input id="bk-${it.id}" list="bkl-${it.id}" value="${esc(it.book_name||"")}" placeholder="Heft suchen (ohne Umlaute)" style="width:230px" oninput="bookSearch('${it.id}',this.value)" onchange="setBook('${it.id}',this.value)"><datalist id="bkl-${it.id}"></datalist>`:""}
+  Heft (BlechWiki): <input id="bk-${it.id}" list="bkl-${it.id}" value="${esc(it.mode=="book"?it.book_name||"":"")}" placeholder="${it.mode=="multi"?"ohne Heft – suchen (ohne Umlaute)":"aus Dateiname – suchen (ohne Umlaute)"}" style="width:230px" oninput="bookSearch('${it.id}',this.value)" onchange="setBook('${it.id}',this.value)"><datalist id="bkl-${it.id}"></datalist>
+  ${it.mode=="book"?`<button onclick="noBook('${it.id}')" title="Songs über Inhaltsverzeichnis, KI oder Heuristik erkennen">Ohne Heft</button>`:""}
   <button onclick="reanalyze('${it.id}')">Neu analysieren</button> <button onclick="delItem('${it.id}')">Entfernen</button></div>
   ${it.msg?`<div class="bad" style="padding:4px 12px">${esc(it.msg)}</div>`:""}
   ${it.info?`<div style="padding:4px 12px;color:#1d4ed8">${esc(it.info)}</div>`:""}
@@ -130,12 +182,12 @@ function dl(inp,f){let d=$("dl-"+f);if(!d){d=document.createElement("datalist");
  if(!d.dataset.v||d.dataset.v!=libver){d.innerHTML=(LIB[f]||[]).slice(0,500).map(v=>`<option value="${esc(v)}">`).join("");d.dataset.v=libver}}
 function item(id){return S.items.find(i=>i.id==id)}
 async function save(id){const it=item(id);const r=await api(`/api/item/${id}/songs`,"PUT",{songs:it.songs});
- r.songs.forEach((w,k)=>{it.songs[k].warn=w.warn;it.songs[k].dup=w.dup;const c=$(`w-${id}-${k}`);if(c)c.textContent=w.warn.join(" · ");const row=$(`r-${id}-${k}`);if(row)row.className=w.dup?"dup":""});renderSummary();refreshCombined()}
+ r.songs.forEach((w,k)=>{it.songs[k].warn=w.warn;it.songs[k].dup=w.dup;const c=$(`w-${id}-${k}`);if(c)c.textContent=[...(S.mode=="multi"?[]:[it.msg,it.info]),...w.warn].filter(Boolean).join(" · ");const row=$(`r-${id}-${k}`);if(row)row.className=w.dup?"dup":""});refreshCombined()}
 function ed(id,k,f,v){item(id).songs[k][f]=v;save(id)}
 async function delSong(id,k){item(id).songs.splice(k,1);await save(id);ver=-1;poll();renderItems()}
 async function addSong(id){const s={title:"",pages:"",conf:null,warn:[],dup:false};F.forEach(f=>s[f]="");item(id).songs.push(s);await save(id);renderItems()}
 async function ctx(id,k,v){item(id).ctx[k]=v;await api(`/api/item/${id}/ctx`,"PUT",{[k]:v})}
-async function setMode(id,m){item(id).mode=m;await api(`/api/item/${id}/ctx`,"PUT",{mode:m});reanalyze(id)}
+async function noBook(id){await api(`/api/item/${id}/ctx`,"PUT",{book:"-",book_name:""});reanalyze(id)}
 const BK={};let bkT=null;
 function bookSearch(id,q){clearTimeout(bkT);if(q.trim().length<3)return;
  bkT=setTimeout(async()=>{try{const r=await api("/api/blechwiki/books?q="+encodeURIComponent(q));BK[id]=r;const d=$("bkl-"+id);
@@ -148,11 +200,13 @@ async function reanalyze(id){await api(`/api/item/${id}/reanalyze`,"POST");poll(
 async function delItem(id){await api(`/api/item/${id}`,"DELETE");poll()}
 async function mv(id,d){await api("/api/move","POST",{id,dir:d});poll()}
 async function copyFirst(f){const first=S.items.flatMap(i=>i.songs)[0];if(first&&first[f]){await api("/api/apply_all","POST",{field:f,value:first[f]});poll()}}
-async function runOpts(){const mode=document.querySelector('input[name=merge]:checked').value;const m=mode!="each";if(mode!="onesong"&&!nameTouched)$("mname").value="";$("mname").style.display=m?"":"none";$("mname").placeholder=mode=="onesong"?"Dateiname (leer = Titel des Songs)":"Name der zusammengefügten Datei";await api("/api/run/options","POST",{mode,merge_name:$("mname").value});S.merge=m;S.mode=mode;renderSummary()}
+async function runOpts(){await api("/api/run/options","POST",{mode:S.mode,merge_name:$("mname").value});S.merge_name=$("mname").value;if(S.combined)renderResFile()}
 async function startRun(){$("msg").textContent="Läuft …";try{const r=await api("/api/run/start","POST");$("msg").textContent="Geschrieben:\n"+r.written.map(w=>(w.startsWith("Hinweis")?"⚠ ":"✔ ")+w).join("\n")}catch(e){$("msg").textContent="Fehler: "+e.message}}
 async function resetRun(){if(!confirm("Alle Dateien aus diesem Lauf verwerfen und neu beginnen?"))return;await api("/api/run/reset","POST");$("msg").textContent="";ver=-1;poll()}
-async function up(files){const fd=new FormData();[...files].forEach(f=>fd.append("files",f));$("msg").textContent="Lade hoch …";
- await fetch("/api/upload",{method:"POST",body:fd});$("msg").textContent="";poll()}
+async function up(files){if(!S||!S.mode){alert("Bitte zuerst oben den Fall wählen.");return}
+ if(S.mode=="multi"&&(files.length>1||S.items.length)){alert("In diesem Fall geht genau eine PDF.");return}
+ const fd=new FormData();[...files].forEach(f=>fd.append("files",f));$("msg").textContent="Lade hoch …";
+ const r=await fetch("/api/upload",{method:"POST",body:fd});let t="";if(!r.ok){t=await r.text();try{t="Fehler: "+JSON.parse(t).detail}catch(e){}}$("msg").textContent=t;poll()}
 const dz=$("drop");["dragenter","dragover"].forEach(e=>dz.addEventListener(e,ev=>{ev.preventDefault();dz.classList.add("over")}));
 ["dragleave","drop"].forEach(e=>dz.addEventListener(e,ev=>{ev.preventDefault();dz.classList.remove("over")}));
 dz.addEventListener("drop",ev=>up(ev.dataTransfer.files));$("fi").onchange=e=>{up(e.target.files);e.target.value=""};
@@ -166,12 +220,6 @@ function renderProg(){const n=S.items.length,b=$("progbar");
  b.innerHTML=`<b>Verarbeitung:</b> ${done} von ${n} Dateien fertig <span class="pb busy" style="width:300px"><i style="width:${Math.max(6,done/n*100)}%"></i></span>`}
 function renderCtx(){const d=$("ctxd");if(d.contains(document.activeElement))return;const c=S.ctx||{};
  $("c-note").value=c.note||"";$("c-toc").value=c.toc||"";$("c-off").value=c.offset||0}
-function renderSummary(){syncName();const rows=[];S.items.forEach(it=>it.songs.forEach(s=>rows.push([it,s])));
- $("sumcnt").textContent=S.mode=="onesong"&&S.combined?`(1 Song aus ${S.items.length} PDFs: ${S.combined.title}, Seiten ${S.combined.pages})`:`(${rows.length} Stücke aus ${S.items.length} Dateien)`;
- $("modehint").textContent=S.mode=="onesong"?"Titel und Werte stammen von der ersten Datei, Werte der anderen werden ergänzt. Im Ergebnis unten anpassbar.":"";
- const out=it=>S.mode=="onesong"?"1 Song, 1 PDF":S.merge?"PDF + CSV (zusammengefügt)":(it.out=="meta"?"Metadaten in PDF":"PDF + CSV");
- $("sumtab").innerHTML="<thead><tr><th>#</th><th>Datei</th><th>Titel</th><th>Seiten</th><th>Komponisten</th><th>Künstler/Arr.</th><th>Setlisten</th><th>Album</th><th>Ausgabe</th><th>Hinweise</th></tr></thead><tbody>"+
- rows.map(([it,s],i)=>`<tr class="${s.dup?'dup':''}"><td>${i+1}</td><td><a href="#it-${it.id}">${esc(it.name)}</a></td><td>${esc(s.title)}</td><td>${esc(s.pages)}</td><td>${esc(s.composers)}</td><td>${esc(s.artists)}</td><td>${esc(s.setlists)}</td><td>${esc(s.albums)}</td><td>${out(it)}</td><td class="warn" title="${esc((s.warn||[]).join(" | "))}">${(s.warn||[]).length?(s.warn.length+" ⚠"):""}</td></tr>`).join("")+"</tbody>"}
 let nameTouched=false;
 function syncName(){if(!S||S.mode!="onesong"||nameTouched)return;
  const t=(S.combined&&S.combined.title)||(S.items[0]&&S.items[0].songs[0]&&S.items[0].songs[0].title)||"";const m=$("mname");
@@ -199,8 +247,8 @@ async function edComb(f,v){const c=S.combined;c[f]=v;c.edited=true;resSaving++;
   $("w-comb").textContent=r.warn.join(" · ");$("r-comb").className=r.dup?"dup":""}
  catch(e){$("msg").textContent="Fehler: "+e.message}
  finally{resSaving--}
- renderResHint();syncName();renderResFile();renderSummary()}
-async function resetCombined(){await api("/api/combined","DELETE");S.combined=await api("/api/combined");renderResult();syncName();renderSummary()}
+ renderResHint();syncName();renderResFile()}
+async function resetCombined(){await api("/api/combined","DELETE");S.combined=await api("/api/combined");renderResult();syncName()}
 async function ctxAll(){await api("/api/ctx","PUT",{note:$("c-note").value,toc:$("c-toc").value,offset:+$("c-off").value||0})}
 async function reanalyzeAll(){await ctxAll();await api("/api/reanalyze_all","POST");poll()}
 const PICK={output_dir:"dir",localstate_dir:"dir",lib_csv:"file"};

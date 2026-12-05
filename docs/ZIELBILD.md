@@ -1,6 +1,6 @@
 # Zielbild: MobileSheets-Import-Tool (Werkzeug A)
 
-Stand: 02.12.2026 · Fassung 4 (Zusammenführung aus Fassung 1 und 3) · Status: Grundgerüst mit Lauf-Ablauf und DB-Kopie im Repository, Tests am MobileSheets-Rechner stehen aus.
+Stand: 05.12.2026 · Fassung 5 (Fälle eines Laufs) · Status: Grundgerüst mit Lauf-Ablauf und DB-Kopie im Repository, Tests am MobileSheets-Rechner stehen aus.
 
 ## 1. Zweck und Erfolgskriterien
 
@@ -24,8 +24,8 @@ Gemeinsam nutzbar sind OCR, Extraktion, Namensabgleich und Recherche. Sie werden
 ## 3. Ablauf eines Laufs (Pipeline)
 
 1. **Start:** Das Tool sucht MobileSheets-Datenbanken (siehe 4). Bei mehreren Bibliotheken wählt der Nutzer eine, die Wahl gilt für den ganzen Lauf. Der Ausgabeordner ist in den Einstellungen gesetzt.
-2. **Auswahl:** PDFs per Dateidialog oder Drag&Drop.
-3. **Modus, einmal pro Lauf:** alle PDFs zu einer zusammenfügen oder alle einzeln lassen. Beim Zusammenfügen bestimmt der Nutzer die Reihenfolge in der Oberfläche.
+2. **Fall, einmal pro Lauf und vor der Auswahl:** (1) mehrere einzelne PDFs, je ein Song; (2) mehrere PDFs ergeben einen Song; (3) eine PDF mit mehreren Songs, nur hier Heft-Auswahl und Inhaltsverzeichnis; (4) mehrere PDFs, je ein Song, zu einer Sammel-PDF verbinden. Keine Mischung. Bei (2) und (4) bestimmt der Nutzer die Reihenfolge.
+3. **Auswahl:** PDFs per Dateidialog oder Drag&Drop, bei (3) genau eine.
 4. **Aufbereitung:** OCR bei Bedarf, Songerkennung, Extraktion, Abgleich mit DB und Quellen.
 5. **Vorschlag:** Die KI (oder die Heuristik) füllt die Eingabefelder der Oberfläche.
 6. **Prüfung:** Der Nutzer kontrolliert und korrigiert. Unsichere Werte, Duplikate und Abweichungen sind markiert.
@@ -86,8 +86,8 @@ Hinweise: Das Schema hat keine Tabelle `Albums`, vermutlich ist `Books` gemeint 
 - **Originale** bleiben unverändert. OCR-Kopien dienen nur als Textquelle, die ausgegebene PDF ist das Original.
 - **Zusatzinfos pro PDF:** Freitext, Inhaltsverzeichnis, Seitenverschiebung (Druckseite → PDF-Seite), Knopf „Neu analysieren“.
 - **Sammel-PDFs:** Eine PDF mit vielen Songs wird nicht zerteilt. Jeder Song erhält einen Seitenbereich in der CSV.
-- **Songerkennung:** Das Tool schlägt pro PDF „ein Song“ oder „mehrere Songs“ vor. Der Nutzer kann überschreiben (z. B. bei mehrsätzigen Stücken). Regeln noch zu verfeinern.
-- **Zusammenfügen:** Reihenfolge in der Oberfläche änderbar, Seitenbereiche werden verschoben. Pro Lauf entweder alle zusammen oder alle einzeln.
+- **Songerkennung:** folgt aus dem Fall. In (1), (2) und (4) ist jede PDF ein Song. In (3) ordnet das Tool die Stücke eines BlechWiki-Hefts den Seiten zu, ohne Heft über Inhaltsverzeichnis, KI oder Heuristik. Einzelne Songs lassen sich hinzufügen und löschen.
+- **Zusammenfügen:** in (2) und (4), Reihenfolge in der Oberfläche änderbar, Seitenbereiche werden verschoben.
 
 ## 6. Metadaten und CSV
 
@@ -191,7 +191,7 @@ Erledigt seit Fassung 1: Namensform (nur neu, Altes später in B), Trennzeichen 
 | CSV statt DB-Schreiben | Offiziell unterstützter Weg, kein Risiko für die Datenbank. |
 | DB nur lesend und nur als Kopie | Das Original bleibt unberührt, laufende Schreibzugriffe von MobileSheets stören nicht. |
 | Originale unverändert | Annotationen und Dateigrößen in MobileSheets bleiben stabil. |
-| Ein Modus pro Lauf | Einfachere Oberfläche, ein weiterer Lauf ist jederzeit möglich. |
+| Ein Fall pro Lauf, vor dem Hochladen gewählt | Klare Oberfläche je Workflow ohne unsinnige Kombinationen, ein weiterer Lauf ist jederzeit möglich. |
 | KI optional und nur Vorschläge | Das Tool muss ohne Abo und Netz funktionieren, der Nutzer behält die Kontrolle bis zum Startknopf. |
 | Profile und „Für alle übernehmen“ ergänzen nur | Keine versehentlichen Verluste von Werten. |
 | Namensform „Vorname Nachname“ für Neues | Einheitlich für neue Stücke, Altbestand später in Werkzeug B. |
@@ -206,3 +206,4 @@ Erledigt seit Fassung 1: Namensform (nur neu, Altes später in B), Trennzeichen 
 - Fassung 2: Lauf-Modus, Songerkennung, „Für alle übernehmen“, Namensform, Trennzeichen, Besetzung.
 - Fassung 3: DB-Zugriff per Kopie, Tabellen-Mapping, Rückfallstufen.
 - 02.12.2026, Fassung 4: Zusammenführung von Fassung 1 und 3. Zweck, Begründungen, nicht-funktionale Anforderungen und Datenschutz aus Fassung 1 wieder aufgenommen, erledigte offene Fragen als geklärt markiert.
+- 05.12.2026, Fassung 5: Vier Fälle eines Laufs statt Modus plus Songerkennung pro PDF.
