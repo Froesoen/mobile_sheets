@@ -125,6 +125,7 @@ mobile_sheets/
    - Mehrfachwerte mit `|` trennen (zum Beispiel `Lammel, Helmut|Bicheler, Urs`). Das ⇉ in der Spaltenüberschrift übernimmt den Wert der ersten Zeile für alle Songs (ergänzend).
    - **Spalten:** Standardmäßig erscheinen Titel, Seiten, Komponisten, Künstler/Arr., Setlisten, Alben und Besetzung. „Alle Felder anzeigen“ blendet die übrigen ein; die Wahl merkt sich der Browser. Datei und Titel bleiben beim seitlichen Scrollen links stehen.
    - **Hinweise** stehen als Abzeichen mit Anzahl in der Spalte Hinweise, der Text erscheint beim Darüberfahren oder per Klick. Orange: Duplikat (blockiert den Export nicht), gelb: bitte prüfen, blau: Information. Unsichere Felder sind gelb hinterlegt (Titel mit niedriger Konfidenz, Namen mit abweichender DB-Schreibweise). Wer den Titel von Hand ändert, bestätigt ihn; die Markierung verschwindet.
+   - **Herkunft:** Ein farbiger Strich unter jedem Feld zeigt, woher der Wert stammt (Legende über der Tabelle, Schalter „Herkunft anzeigen“). Bei mehreren Werten ist der Strich geteilt. Der Tooltip nennt pro Wert Quelle und Detail. Stimmen zwei unabhängige Quellen überein, steht ein grünes ✓, und der Titel gilt nicht mehr als unsicher. Kürzel: DN Dateiname, TX PDF-Text nach Regeln (Textebene oder OCR, das Detail sagt welche), IV Inhaltsverzeichnis, KI Claude, BW BlechWiki, WEB Websuche (später), ABL abgeleitet, PR Profil, ALL „Für alle ergänzen“, HAND von Hand.
 6. **Für alle Songs ergänzen** (unten, nicht im Fall „Ein Song aus mehreren PDFs“): wählt ein Feld und fügt einen Wert in jedem Song hinzu. Überschreibt nichts. Daneben **Profile**: „Auf alle anwenden“ ergänzt mehrere Felder gleichzeitig.
 7. **Ausgabe:** Die Leiste unten bleibt beim Scrollen sichtbar und zeigt Dateien, Songs und Songs mit Hinweis. **Start** ist gesperrt, solange noch analysiert wird, und schreibt die Ausgabe. Darüber erscheint ein Ergebnisfeld mit ✔ (geschrieben) oder ⚠ (Hinweis) pro Datei. Der Export wird abgelehnt, wenn ein Song keinen Titel oder keine gültigen Seiten hat.
 8. **Zurücksetzen / neuer Lauf** leert Dateien und Zusatzinfos und zieht eine frische Datenbankkopie. Der gewählte Fall bleibt stehen.
@@ -220,7 +221,7 @@ Regeln:
 - **Namen** (Komponisten, Künstler) in der Form „Vorname Nachname“. „Nachname, Vorname“ wird beim Prüfen automatisch gedreht. Weicht die Schreibweise in der Datenbank ab, erscheint ein Hinweis, die Zielform bleibt.
 - **Künstler** enthält nur Arrangeure (Kapitel 12.5). Der Verlag wird ignoriert.
 - **Besetzung** (`custom`) stammt aus BlechWiki (Kapitel 12.9) oder von dir, zum Beispiel `2+3` oder `2+2|3+2`. Leer lassen, wenn unbekannt. In den PDF-Metadaten steht der Wert unverändert.
-- **PDF-Metadaten:** Mehrfachwerte kommagetrennt (einstellbar). Die Standardfelder `Title`, `Author`, `Subject`, `Keywords` werden immer geschrieben, auch leer, damit Altwerte (zum Beispiel ein Scanner-Autor) verschwinden. Die übrigen Felder nur, wenn sie Werte haben. Zusätzlich schreibt das Tool ein XMP-Paket mit `dc:title` und den Zusatzfeldern im Namensraum `pdfx` (`http://ns.adobe.com/pdfx/1.3/`).
+- **PDF-Metadaten:** Mehrfachwerte kommagetrennt (einstellbar). Die Standardfelder `Title`, `Author`, `Subject`, `Keywords` werden immer geschrieben, auch leer, damit Altwerte (zum Beispiel ein Scanner-Autor) verschwinden. Die übrigen Felder nur, wenn sie Werte haben. Zusätzlich schreibt das Tool ein XMP-Paket mit `dc:title` und den Zusatzfeldern im Namensraum `pdfx` (`http://ns.adobe.com/pdfx/1.3/`). MobileSheets liest die Zusatzfelder aus dem XMP-Paket, dekodiert es aber als Latin-1 statt UTF-8 (aus „Bläserkreis“ wurde „BlÃ¤serkreis“). Nicht-ASCII-Zeichen stehen im XMP deshalb als XML-Zeichenreferenzen (`Bl&#228;serkreis`), das Paket ist reines ASCII. Am MobileSheets-Rechner bestätigt. Im Info-Dictionary bleiben die Werte normal kodiert.
 
 ---
 
@@ -364,6 +365,19 @@ LOCK, POOL # RLock, ThreadPoolExecutor(max_workers=2)
 ```
 
 `note` trägt Hinweise der Analyse (zum Beispiel „Titel aus Dateiname“). `check_song` hängt sie vor die berechneten Warnungen. Der Wert `conf` unter 0,7 erzeugt „Unsicher (…)“.
+
+### 10.3a Herkunft (`song["src"]`)
+
+```python
+"src":  {"composers": {"bach johann sebastian": [["TX", "PDF-Text: Position unter dem Titel"], ["BW", "BlechWiki: Heft, Nr. 3"]]}, ...}
+"srcv": {"composers": [[["TX", "..."], ["BW", "..."]]], ...}   # gleiche Daten in Reihenfolge der Werte, nur für die Oberfläche
+```
+
+- Schlüssel ist `vkey(feld, wert)`: bei Namen `dbread.name_key` (unabhängig von „Nachname, Vorname“), sonst normalisierter Text. `title` und `pages` gelten als ein Wert.
+- `tag(song, feld, kürzel, detail, werte)` vermerkt eine Quelle; ein zweites unabhängiges Kürzel (`INDEPENDENT`) für denselben Wert heißt bestätigt (`confirmed`).
+- `sync_src(song, vorgabe)` gleicht mit den aktuellen Werten ab: entfernte Werte fallen weg, neue bekommen die Vorgabe. `analyze` nutzt `TX`, `put_songs`, „Für alle“, Profile und der zusammengefasste Song nutzen `HAND`. So erkennt der Server Handänderungen ohne Zeilenabgleich.
+- `check_song` berechnet `srcv`, weil die Oberfläche `vkey` (z. B. `casefold`) nicht exakt nachrechnen kann.
+- Nur Anzeige: `src` und `srcv` gehen nie in CSV oder PDF. Eine neue Quelle braucht ein Kürzel in `SRC` (`static/index.html`) und gegebenenfalls in `INDEPENDENT`.
 
 ### 10.4 Bibliothek (`dbread.py`)
 
@@ -552,6 +566,7 @@ Schlägt der Modus fehl (kein Heft, nicht erreichbar, kein Titel im Text), läuf
 - `STATE["merge"]` bleibt als Bool erhalten und ist `True` bei `merge` und `onesong`. Neue Prüfungen auf den Modus verwenden `STATE["mode"]`.
 - Änderungen an `STATE["items"]` und an Songs laufen unter `LOCK`. `/api/state` gibt eine `deepcopy` zurück, die unter der Sperre entsteht, weil FastAPI erst nach dem `return` serialisiert. Neue Item-Schlüssel beim Upload anlegen, nicht erst während der Verarbeitung.
 - Änderungen mit sichtbarer Wirkung rufen `bump()` auf. `PUT /api/item/{id}/songs` bumpt absichtlich nicht, sonst überschreibt die Oberfläche laufende Eingaben.
+- Wo der Code einen Wert setzt, mit `tag()` die Herkunft vermerken. Sonst landet der Wert über `sync_src` unter der Vorgabe (`TX` in der Analyse, `HAND` danach).
 - Neue Songfelder müssen an vier Stellen ergänzt werden: `LIST_FIELDS`, `CSV_COLUMNS`, `write_pdf_meta` und in `static/index.html` die Listen `F` und `L`. Für Auswahllisten außerdem `dbread.TABLES`.
 - `new_song` definiert die Grundfelder. `put_songs` übernimmt nur Schlüssel, die dort vorkommen. Ein neues Songfeld ohne Eintrag in `new_song` geht beim Bearbeiten verloren.
 - OCR und KI laufen in Unterprozessen. Deren Ausgaben sind Windows-Codepages: immer `encoding="utf-8", errors="replace"` setzen.
@@ -561,7 +576,7 @@ Schlägt der Modus fehl (kein Heft, nicht erreichbar, kein Titel im Text), läuf
 
 **Entwicklungsablauf**
 - Das Projekt entstand bisher über Patch-Skripte (`patch_v2.py` bis `patch_v7.py`), die Textstellen ersetzen und bei nicht eindeutigen Ankern abbrechen. Mit dem Git-Repository sind direkte Änderungen an den Dateien vorzuziehen. Danach diese README und `docs/ZIELBILD.md` anpassen.
-- Grundtests: in `ms_import/` `python -m unittest discover tests` (Seitenangaben, Namen, zusammengefasster Song mit Export, Kopie von `/api/state`). Sie ersetzen nicht den Praxistest: `python -m uvicorn app:app`, eine Test-PDF hochladen, Ausgabe kontrollieren. Für Metadaten `python check_meta.py datei.pdf` (liest Info-Dictionary und XMP mit `pypdf`) oder `exiftool`.
+- Grundtests: in `ms_import/` `python -m unittest discover tests` (Seitenangaben, Namen, zusammengefasster Song mit Export, Umlaute im XMP, Kopie von `/api/state`). Sie ersetzen nicht den Praxistest: `python -m uvicorn app:app`, eine Test-PDF hochladen, Ausgabe kontrollieren. Für Metadaten `python check_meta.py datei.pdf` (liest Info-Dictionary und XMP mit `pypdf`) oder `exiftool`.
 - Wo FastAPI oder PyMuPDF fehlen (zum Beispiel in einer Sandbox), lassen sich reine Funktionen (`heuristic`, `check_song`, `name_sim`, `write_pdf_meta`, `dbread.read_library`) mit Stub-Modulen testen.
 - Die Ausgabe von MobileSheets (Import, Mehrfachwerte, Feldnamen) lässt sich nur am MobileSheets-Rechner prüfen. Das Verhalten ist aus Forenbeiträgen abgeleitet, nicht dokumentiert.
 
@@ -614,3 +629,4 @@ Schlägt der Modus fehl (kein Heft, nicht erreichbar, kein Titel im Text), läuf
 | Dezember 2026 | Modus umbenannt in „Ein Song aus mehreren PDFs“, Ergebnis-Tabelle des Modus editierbar (`PUT`/`DELETE /api/combined`). |
 | Dezember 2026 | Oberfläche nach vier Fällen: Fallwahl vor dem Hochladen, Songmodus pro PDF entfällt (`song_mode`), Fall `multi` mit genau einer PDF und Heft-Auswahl, eine Tabelle für einzelne PDFs und Sammel-PDF, Übersicht entfällt. Tests in `tests/test_cases.py`. |
 | Dezember 2026 | Optik: Schritte ① bis ④, Kernspalten mit Schalter „Alle Felder“, fixierte Datei- und Titelspalte, Hinweis-Abzeichen nach Art, gelbe unsichere Felder, feste Ausgabe-Leiste mit Zusammenfassung, Werkzeuge und Datenbank in der Kopfzeile. |
+| Dezember 2026 | Herkunft jedes Werts (`song["src"]`): farbiger Strich, Tooltip, ✓ bei zwei übereinstimmenden Quellen, Schalter „Herkunft anzeigen“. Tests in `tests/test_herkunft.py`. |

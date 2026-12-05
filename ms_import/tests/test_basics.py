@@ -67,6 +67,27 @@ class Run(unittest.TestCase):
         app.reset_combined()
         self.assertEqual(app.combined_song()["title"], "Choral")
 
+    def test_xmp_is_ascii_with_umlauts(self):
+        # MobileSheets liest XMP als Latin-1: Umlaute muessen als Zeichenreferenzen im Paket stehen
+        import xml.etree.ElementTree as ET
+        from pypdf import PdfReader, PdfWriter
+        src, dst = self.tmp / "u_src.pdf", self.tmp / "u_dst.pdf"
+        w = PdfWriter()
+        w.add_blank_page(100, 100)
+        with open(src, "wb") as f:
+            w.write(f)
+        song = app.new_song(title="Grüß Gott & mehr", composers="Johann Crüger", collections="Bläserkreis")
+        app.write_pdf_meta(src, dst, song)
+        r = PdfReader(str(dst))
+        packet = r.trailer["/Root"]["/Metadata"].get_object().get_data()
+        body = packet.split(b"?>", 1)[1]  # xpacket-Kopf enthaelt absichtlich die UTF-8-BOM
+        body.decode("ascii")
+        self.assertIn(b"Bl&#228;serkreis", body)
+        ns = {"pdfx": "http://ns.adobe.com/pdfx/1.3/"}
+        root = ET.fromstring(packet.decode("latin-1").split("?>", 1)[1].rsplit("<?xpacket", 1)[0])
+        self.assertEqual(root.find(".//pdfx:Collection", ns).text, "Bläserkreis")
+        self.assertEqual((r.metadata["/Collection"], r.metadata["/Author"]), ("Bläserkreis", "Johann Crüger"))
+
     def test_state_is_copy(self):
         st = app.state()
         st["items"][0]["songs"][0]["title"] = "geaendert"

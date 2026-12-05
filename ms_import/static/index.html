@@ -34,9 +34,13 @@ table{border-collapse:separate;border-spacing:0;font-size:13px;border-top:1px so
 th,td{border:0;border-right:1px solid #e5e7eb;border-bottom:1px solid #e5e7eb;padding:1px;background:#fff}
 th{background:#f9fafb;font-weight:600;white-space:nowrap;padding:2px 4px}
 tbody tr:nth-child(even) td{background:#f8fafc}
-td input{border:0;padding:3px;width:120px;box-sizing:border-box;background:transparent}
-td input:focus{outline:2px solid #2563eb;outline-offset:-2px;background:#fff}
-td input.unsure{background:#fef9c3}
+td input{border:0;padding:3px 3px 4px;width:120px;box-sizing:border-box;background-color:transparent;background-repeat:no-repeat;background-size:100% 3px;background-position:bottom}
+td input:focus{outline:2px solid #2563eb;outline-offset:-2px;background-color:#fff}
+td input.unsure{background-color:#fef9c3}
+.iw{position:relative;display:block}.iw.cf::after{content:"✓";position:absolute;right:2px;top:-1px;font-size:10px;font-weight:700;color:#15803d;pointer-events:none}
+body.nosrc td input{background-image:none!important}body.nosrc .iw.cf::after{display:none}body.nosrc #srcleg{display:none}
+#srcleg{font-size:12px;color:#374151;margin:0 0 6px 30px;display:flex;flex-wrap:wrap;gap:4px 12px}
+#srcleg>span{white-space:nowrap}#srcleg i{display:inline-block;width:16px;height:4px;border-radius:2px;margin-right:4px;vertical-align:middle}
 td input.t{width:220px}td input.p{width:70px}
 tr.dup td,tbody tr.dup:nth-child(even) td{background:#ffedd5}
 .sk{position:sticky;z-index:1}
@@ -88,7 +92,9 @@ dialog label{display:block;margin:6px 0 2px;font-size:13px}dialog input,dialog s
  <label>Seitenverschiebung (Druckseite 1 = PDF-Seite 1 + Wert)</label><input id="c-off" type="number" style="width:80px" onchange="ctxAll()"></div>
  <p style="margin:6px 0"><button onclick="reanalyzeAll()">Neu analysieren (überschreibt die Tabelle)</button></p></details></div></section>
 <section class="step" id="s3"><h2><span class="n">3</span> Prüfen und ergänzen
- <label class="tog"><input type="checkbox" id="allf" onchange="setAllFields(this.checked)"> Alle Felder anzeigen</label></h2>
+ <label class="tog"><input type="checkbox" id="srcf" onchange="setSrc(this.checked)"> Herkunft anzeigen</label>
+ <label class="tog" style="margin-left:12px"><input type="checkbox" id="allf" onchange="setAllFields(this.checked)"> Alle Felder anzeigen</label></h2>
+<div id="srcleg"></div>
 <div id="items"></div>
 <div class="bar" id="allbar"></div>
 <div class="bar" id="namebar" style="display:none">
@@ -122,9 +128,26 @@ function warnHtml(list){list=(list||[]).filter(Boolean);if(!list.length)return "
  const ks=list.map(wkind),top=ks.includes("dup")?"dup":ks.includes("warn")?"warn":"info";
  return `<span class="wb k-${top}" onclick="this.parentNode.classList.toggle('open')" title="${esc(list.join("\n"))}">${top=="info"?"ℹ":"⚠"} ${list.length}</span><div class="wl">${list.map((w,i)=>`<div class="k-${ks[i]}">${esc(w)}</div>`).join("")}</div>`}
 // unsichere Felder gelb: Titel mit niedriger Konfidenz, Namen mit abweichender DB-Schreibweise
-function fcls(s,f){if(f=="title")return s.conf!=null&&s.conf<0.7?"unsure":"";
+function fcls(s,f){if(f=="title")return s.conf!=null&&s.conf<0.7&&!confirmedTitle(s)?"unsure":"";
  if(f=="composers"||f=="artists")return (s.warn||[]).some(w=>w.startsWith(f+":"))?"unsure":"";return ""}
-function markRow(row,s){if(row)row.querySelectorAll("input[data-f]").forEach(i=>i.classList.toggle("unsure",!!fcls(s,i.dataset.f)))}
+// Herkunft: Kürzel -> [Name, Farbe]; zwei unabhängige Quellen mit gleichem Wert = bestätigt (✓)
+const SRC={DN:["Dateiname","#8b5cf6"],TX:["PDF-Text (Regel)","#0ea5e9"],IV:["Inhaltsverzeichnis","#14b8a6"],KI:["KI","#ec4899"],BW:["BlechWiki","#16a34a"],WEB:["Websuche","#f97316"],ABL:["abgeleitet","#94a3b8"],PR:["Profil","#b45309"],ALL:["Für alle","#78716c"],HAND:["von Hand","#111827"]};
+const IND=["DN","TX","IV","KI","BW","WEB"];
+let SHOWSRC=localStorage.getItem("ms_showsrc")!=="0";
+function setSrc(v){SHOWSRC=v;localStorage.setItem("ms_showsrc",v?"1":"0");document.body.classList.toggle("nosrc",!v)}
+function vals(s,f){const v=s[f]||"";return f=="title"||f=="pages"?[v.trim()].filter(Boolean):v.split("|").map(x=>x.trim()).filter(Boolean)}
+function srcDeco(s,f){const vs=vals(s,f),sv=(s.srcv||{})[f]||[];if(!vs.length)return {bg:"",tip:"",cf:false};
+ const n=vs.length,segs=[],tips=[];let allcf=true;
+ vs.forEach((v,i)=>{const lst=sv[i]||[],c=(lst[0]||[""])[0],col=(SRC[c]||["","#d1d5db"])[1];
+  segs.push(`${col} ${(i*100/n).toFixed(1)}% ${((i+1)*100/n).toFixed(1)}%`);
+  const cf=new Set(lst.map(x=>x[0]).filter(x=>IND.includes(x))).size>=2;if(!cf)allcf=false;
+  tips.push((n>1?v+": ":"")+(lst.length?lst.map(([c,d])=>(SRC[c]?SRC[c][0]:c)+(d&&d!=(SRC[c]||[])[0]?` (${d})`:"")).join(", "):"Herkunft unbekannt")+(cf?" · ✓ bestätigt":""))});
+ return {bg:`linear-gradient(to right,${segs.join(",")})`,tip:tips.join("\n"),cf:allcf}}
+function confirmedTitle(s){return srcDeco(s,"title").cf}
+function markRow(row,s){if(row)row.querySelectorAll("input[data-f]").forEach(i=>{const f=i.dataset.f,d=srcDeco(s,f);
+ i.classList.toggle("unsure",!!fcls(s,f));i.style.backgroundImage=d.bg;i.title=d.tip;if(i.parentNode.classList.contains("iw"))i.parentNode.classList.toggle("cf",d.cf)})}
+function renderLegend(){$("srcleg").innerHTML="Herkunft (Strich unter dem Feld): "+Object.entries(SRC).map(([k,[n,c]])=>`<span><i style="background:${c}"></i>${n}</span>`).join("")+`<span><b style="color:#15803d">✓</b> bestätigt (zwei Quellen)</span><span><span style="background:#fef9c3;padding:0 4px">gelb</span> unsicher</span>`}
+setSrc(SHOWSRC);
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 async function api(p,m="GET",b){const r=await fetch(p,{method:m,headers:{"Content-Type":"application/json"},body:b?JSON.stringify(b):undefined});
  if(!r.ok){let t=await r.text();try{t=JSON.parse(t).detail}catch(e){}throw new Error(t)}return r.json()}
@@ -160,7 +183,7 @@ function renderDb(){const d=S.db,sel=$("dbsel");
 async function selDb(p){$("hdb").style.opacity=.5;await api("/api/db/select","POST",{path:p});$("hdb").style.opacity=1;poll()}
 async function rescan(){await api("/api/db/scan","POST");poll()}
 function renderCases(){const m=S.mode,n=S.items.length;
- $("casebar").classList.toggle("compact",n>0);$("s2").style.display=m?"":"none";$("s3").style.display=m&&n?"":"none";$("allf").checked=ALLF;
+ $("casebar").classList.toggle("compact",n>0);$("s2").style.display=m?"":"none";$("s3").style.display=m&&n?"":"none";$("allf").checked=ALLF;$("srcf").checked=SHOWSRC;renderLegend();
  $("casebar").innerHTML=CASES.map(([v,t,d])=>`<button class="case ${m==v?'sel':''}" ${v=="multi"&&n>1?'disabled title="Geht nur mit genau einer PDF"':''} onclick="setCase('${v}')"><b>${t}</b><span>${d}</span></button>`).join("");
  $("nocase").style.display=m?"none":"";
  const d=$("drop");d.classList.toggle("full",m=="multi"&&n>0);d.classList.toggle("compact",n>0);
@@ -185,8 +208,9 @@ async function applyProfile(){const n=$("pf").value;if(n){await api("/api/apply_
 const ST={wartet:"wartet",ocr:"OCR läuft …",analyse:"Analyse läuft …",bereit:"bereit",fehler:"Fehler"};
 const isBusy=it=>["wartet","ocr","analyse"].includes(it.status);
 function stHtml(it){return (isBusy(it)?'<span class="spin"></span> ':'')+`<span class="st ${it.status}">${ST[it.status]||esc(it.status)}</span>`}
-function inp(id,k,s,f,extra=""){const c=[f=="title"?"t":f=="pages"?"p":"",fcls(s,f)].filter(Boolean).join(" ");
- return `<input data-f="${f}" class="${c}" ${extra} ${f=="title"||f=="pages"?"":`list="dl-${f}" onfocus="dl(this,'${f}')"`} value="${esc(s[f])}" onchange="ed('${id}',${k},'${f}',this.value)">`}
+function inpHtml(s,f,onch,extra=""){const c=[f=="title"?"t":f=="pages"?"p":"",fcls(s,f)].filter(Boolean).join(" "),d=srcDeco(s,f);
+ return `<span class="iw ${d.cf?'cf':''}"><input data-f="${f}" class="${c}" ${extra} style="background-image:${d.bg||'none'}" title="${esc(d.tip)}" ${f=="title"||f=="pages"?"":`list="dl-${f}" onfocus="dl(this,'${f}')"`} value="${esc(s[f])}" onchange="${onch}"></span>`}
+function inp(id,k,s,f,extra=""){return inpHtml(s,f,`ed('${id}',${k},'${f}',this.value)`,extra)}
 const cfBtn=f=>`<button class="mini" title="Wert der ersten Zeile für alle Songs übernehmen" onclick="copyFirst('${f}')">⇉</button>`;
 function renderItems(){const m=S.mode;
  if(!m){$("items").innerHTML="";return}
@@ -239,7 +263,7 @@ function dl(inp,f){let d=$("dl-"+f);if(!d){d=document.createElement("datalist");
  if(!d.dataset.v||d.dataset.v!=libver){d.innerHTML=(LIB[f]||[]).slice(0,500).map(v=>`<option value="${esc(v)}">`).join("");d.dataset.v=libver}}
 function item(id){return S.items.find(i=>i.id==id)}
 async function save(id){const it=item(id);const r=await api(`/api/item/${id}/songs`,"PUT",{songs:it.songs});
- r.songs.forEach((w,k)=>{const s=it.songs[k];s.warn=w.warn;s.dup=w.dup;const c=$(`w-${id}-${k}`);if(c)c.innerHTML=warnHtml([...(S.mode=="multi"?[]:[it.msg,it.info]),...w.warn]);const row=$(`r-${id}-${k}`);if(row){row.className=w.dup?"dup":"";markRow(row,s)}});renderFoot();refreshCombined()}
+ r.songs.forEach((w,k)=>{const s=it.songs[k];s.warn=w.warn;s.dup=w.dup;s.src=w.src;s.srcv=w.srcv;const c=$(`w-${id}-${k}`);if(c)c.innerHTML=warnHtml([...(S.mode=="multi"?[]:[it.msg,it.info]),...w.warn]);const row=$(`r-${id}-${k}`);if(row){row.className=w.dup?"dup":"";markRow(row,s)}});renderFoot();refreshCombined()}
 // Titel von Hand bestätigt: keine Unsicherheit mehr, Hinweis "Titel aus ..." entfällt
 function ed(id,k,f,v){const s=item(id).songs[k];s[f]=v;if(f=="title"){s.conf=null;s.note=(s.note||[]).filter(n=>!/^Titel aus/.test(n))}save(id)}
 async function delSong(id,k){item(id).songs.splice(k,1);await save(id);ver=-1;poll();renderItems()}
@@ -296,12 +320,12 @@ function renderResult(force){const b=$("resbox"),c=S&&S.combined;
  renderResHint();
  $("restab").innerHTML=`<thead><tr><th class="sk" style="left:0">Titel*</th><th>Seiten</th>${VF().map(f=>`<th>${L[f]}</th>`).join("")}<th>Hinweise</th></tr></thead>
   <tbody><tr id="r-comb" class="${c.dup?'dup':''}">
-  <td class="sk" style="left:0"><input data-f="title" class="t ${fcls(c,"title")}" value="${esc(c.title)}" onchange="edComb('title',this.value)"></td>
-  <td><input class="p" value="${esc(c.pages)}" disabled title="Ergibt sich aus der Seitenzahl aller PDFs"></td>
-  ${VF().map(f=>`<td><input data-f="${f}" class="${fcls(c,f)}" list="dl-${f}" onfocus="dl(this,'${f}')" value="${esc(c[f])}" onchange="edComb('${f}',this.value)"></td>`).join("")}
+  <td class="sk" style="left:0">${inpHtml(c,"title","edComb('title',this.value)")}</td>
+  <td>${inpHtml(c,"pages","","disabled")}</td>
+  ${VF().map(f=>`<td>${inpHtml(c,f,`edComb('${f}',this.value)`)}</td>`).join("")}
   <td class="warn" id="w-comb">${warnHtml(c.warn)}</td></tr></tbody>`}
 async function edComb(f,v){const c=S.combined;c[f]=v;c.edited=true;if(f=="title")c.conf=null;resSaving++;
- try{const r=await api("/api/combined","PUT",{song:c});c.warn=r.warn;c.dup=r.dup;
+ try{const r=await api("/api/combined","PUT",{song:c});c.warn=r.warn;c.dup=r.dup;c.src=r.src;c.srcv=r.srcv;
   $("w-comb").innerHTML=warnHtml(r.warn);$("r-comb").className=r.dup?"dup":"";markRow($("r-comb"),c);renderFoot()}
  catch(e){showMsg("Fehler: "+e.message,"err")}
  finally{resSaving--}
