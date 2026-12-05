@@ -73,6 +73,44 @@ dialog label{display:block;margin:6px 0 2px;font-size:13px}dialog input,dialog s
 .case.sel{border-color:#2563eb;background:#eff6ff}
 .case:disabled{opacity:.45;cursor:not-allowed}
 #drop.full{display:none}
+#profbar{margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:13px}
+#profbar select{min-width:160px}
+a.lnk{color:#1d4ed8;cursor:pointer;text-decoration:underline}
+/* Einstellungsdialog */
+#dlg{padding:0;width:min(940px,94vw);height:min(680px,88vh);min-width:0}
+#dlg[open]{display:flex;flex-direction:column}
+#dlg .dh{display:flex;align-items:center;padding:10px 16px;border-bottom:1px solid #e5e7eb;background:#1f2937;color:#fff}
+#dlg .dh h3{margin:0;font-size:16px}
+#dlg .db{flex:1;display:flex;min-height:0}
+#dlg nav{width:190px;flex:none;background:#f9fafb;border-right:1px solid #e5e7eb;padding:8px 0}
+#dlg nav button{display:block;width:100%;text-align:left;border:0;border-left:3px solid transparent;border-radius:0;background:none;padding:9px 14px;font-size:14px}
+#dlg nav button.sel{background:#eff6ff;border-left-color:#2563eb;font-weight:600}
+#dlg .pane{flex:1;overflow:auto;padding:12px 18px}
+#dlg .pane h4{margin:14px 0 4px;font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:#6b7280}
+#dlg .pane h4:first-child{margin-top:0}
+.sr{display:grid;grid-template-columns:220px 1fr;gap:4px 14px;align-items:start;padding:7px 0;border-bottom:1px solid #f3f4f6}
+.sr>label{margin:4px 0 0;font-weight:600;font-size:13px}
+.sr .hl{grid-column:2;font-size:12px;color:#6b7280}
+.sr .ctl{display:flex;gap:4px}.sr .ctl input,.sr .ctl select{flex:1;padding:4px 6px;width:auto}
+.sr.ck{grid-template-columns:1fr}.sr.ck label{font-weight:400;display:flex;gap:8px;align-items:flex-start;margin:0}
+.sr.ck label input{width:auto;margin-top:3px}.sr.ck .hl{grid-column:1;margin-left:24px}
+#dlg .df{display:flex;gap:8px;align-items:center;padding:10px 16px;border-top:1px solid #e5e7eb;background:#f9fafb}
+#dlg .df .sub{flex:1}
+.pw{display:flex;gap:14px;height:100%}
+.pl{width:200px;flex:none;display:flex;flex-direction:column;gap:6px}
+.pl ul{list-style:none;margin:0;padding:0;border:1px solid #d1d5db;border-radius:6px;overflow:auto;flex:1;min-height:120px;background:#fff}
+.pl li{padding:7px 10px;cursor:pointer;border-bottom:1px solid #f3f4f6;display:flex;justify-content:space-between;gap:6px}
+.pl li.sel{background:#2563eb;color:#fff}.pl li .c{font-size:11px;opacity:.7;white-space:nowrap}
+.pl .pbtn{display:flex;gap:4px;flex-wrap:wrap}.pl .pbtn button{flex:1;padding:4px 6px;white-space:nowrap}
+.pe{flex:1;min-width:0}
+.pf{display:grid;grid-template-columns:170px 1fr;gap:6px 10px;align-items:start;margin-bottom:6px}
+.pf>label{margin:5px 0 0;font-size:13px;font-weight:600}
+.chips{display:flex;flex-wrap:wrap;gap:4px;align-items:center;border:1px solid #d1d5db;border-radius:4px;padding:3px;background:#fff;min-height:26px;cursor:text}
+.chips:focus-within{outline:2px solid #2563eb;outline-offset:-1px}
+.chip{background:#fef3c7;border:1px solid #f59e0b;color:#78350f;border-radius:10px;padding:0 2px 0 8px;font-size:12px;white-space:nowrap}
+.chip button{border:0;background:none;padding:0 4px;color:inherit;font-weight:700}
+.chip.new{background:#e0f2fe;border-color:#38bdf8;color:#075985}
+.chips input{border:0;outline:0;flex:1;min-width:120px;padding:2px;width:auto}
 </style></head><body>
 <header><h1>MobileSheets-Import</h1><span id="tools"></span>
  <span id="hdb" style="display:flex;gap:6px;align-items:center"><span id="dbdot" class="dot"></span>Datenbank: <select id="dbsel" onchange="selDb(this.value)"></select>
@@ -80,7 +118,9 @@ dialog label{display:block;margin:6px 0 2px;font-size:13px}dialog input,dialog s
  <span style="flex:1"></span><button onclick="openSettings()">Einstellungen</button></header>
 <main>
 <section class="step"><h2><span class="n">1</span> Was möchtest du importieren?</h2><div id="casebar"></div>
- <div id="nocase" style="color:#6b7280;margin:6px 0 0 2px">Bitte zuerst wählen. Danach erscheint die Ablagefläche.</div></section>
+ <div id="nocase" style="color:#6b7280;margin:6px 0 0 2px">Bitte zuerst wählen. Danach erscheint die Ablagefläche.</div>
+ <div id="profbar"><b>Profil für diesen Lauf:</b><select id="runprof" onchange="setRunProfile(this.value)"></select>
+ <span class="sub" id="runprofinfo"></span><a class="lnk" onclick="openSettings('profiles')">Profile bearbeiten …</a></div></section>
 <section class="step" id="s2"><h2><span class="n">2</span> Dateien</h2>
 <div id="drop" onclick="document.getElementById('fi').click()"><span id="droptxt">PDFs hierher ziehen oder klicken zum Auswählen</span>
  <input id="fi" type="file" accept=".pdf" multiple hidden></div>
@@ -110,8 +150,10 @@ dialog label{display:block;margin:6px 0 2px;font-size:13px}dialog input,dialog s
  <button class="primary" id="startbtn" onclick="startRun()">Start</button>
  <button onclick="resetRun()">Zurücksetzen / neuer Lauf</button></div>
 </main>
-<dialog id="dlg"><h3>Einstellungen</h3><div id="sform"></div>
- <p><button class="primary" onclick="saveSettings()">Speichern</button> <button onclick="dlg.close()">Abbrechen</button></p></dialog>
+<dialog id="dlg" oncancel="event.preventDefault();closeSettings()">
+ <div class="dh"><h3>Einstellungen</h3></div>
+ <div class="db"><nav id="snav"></nav><div class="pane" id="sform"></div></div>
+ <div class="df"><span class="sub" id="sinfo"></span><button onclick="closeSettings()">Abbrechen</button><button class="primary" onclick="saveSettings()">Speichern</button></div></dialog>
 <datalist id="dl-all"></datalist>
 <script>
 const F=["composers","artists","setlists","albums","genres","keys","signatures","custom","tempos","collections","customgroups","sourcetypes","keywords"];
@@ -162,7 +204,7 @@ const CASES=[["each","Einzelne PDFs","Mehrere PDFs, jede ist ein Song. Ausgabe: 
  ["onesong","Ein Song aus mehreren PDFs","Zum Beispiel mehrere Stimmen eines Stücks. Ausgabe: eine PDF."],
  ["multi","Eine PDF mit mehreren Songs","Genau eine PDF, z. B. ein ganzes Heft. Ausgabe: PDF + CSV."],
  ["merge","Mehrere PDFs zu einer Sammel-PDF","Jede PDF ist ein Song, alle werden verbunden. Ausgabe: PDF + CSV."]];
-function render(){renderTools();renderDb();renderCases();renderAll();renderItems();renderProg();renderCtx();renderFoot();
+function render(){renderTools();renderDb();renderCases();renderRunProfile();renderAll();renderItems();renderProg();renderCtx();renderFoot();
  const m=S.mode;$("namebar").style.display=(m=="merge"||m=="onesong")?"":"none";
  $("mname").placeholder=m=="onesong"?"leer = Titel des Songs":"Name der Sammel-PDF";
  $("modehint").textContent=m=="onesong"?"Folgt dem Titel, bis du ihn änderst.":"";
@@ -292,9 +334,6 @@ async function up(files){if(!S||!S.mode){alert("Bitte zuerst oben den Fall wähl
 const dz=$("drop");["dragenter","dragover"].forEach(e=>dz.addEventListener(e,ev=>{ev.preventDefault();dz.classList.add("over")}));
 ["dragleave","drop"].forEach(e=>dz.addEventListener(e,ev=>{ev.preventDefault();dz.classList.remove("over")}));
 dz.addEventListener("drop",ev=>up(ev.dataTransfer.files));$("fi").onchange=e=>{up(e.target.files);e.target.value=""};
-const SF=[["output_dir","Ausgabeordner (Import-Ordner)"],["localstate_dir","MobileSheets-LocalState-Ordner"],["lib_csv","Bibliotheks-CSV (Rückfall, optional)"],["ocr_mode","OCR-Modus (auto / always / never)"],["ocr_lang","OCR-Sprachen (z. B. deu+eng+lat)"],["ocr_psm","Tesseract-Seitenmodus"],["ocr_pages","OCR-Seiten (leer = alle, z. B. 1-3)"],["claude_cmd","Claude-Befehl"],["csv_delimiter","CSV-Trennzeichen"],["pdf_multi_sep","Trennzeichen für Mehrfachwerte in PDF-Metadaten"]];
-function openSettings(){const s=S.settings;$("sform").innerHTML=SF.map(([k,t])=>`<label>${t}</label><div style="display:flex;gap:4px"><input id="s-${k}" value="${esc(s[k])}">${PICK[k]?`<button type="button" onclick="pick('${k}','${PICK[k]}')">Wählen…</button>`:""}</div>`).join("")+`<label><input type="checkbox" id="s-use_ai" ${s.use_ai?"checked":""} style="width:auto"> KI-Unterstützung (claude)</label><label><input type="checkbox" id="s-use_blechwiki" ${s.use_blechwiki?"checked":""} style="width:auto"> BlechWiki abfragen (Besetzung, Heft-Nr., Internet)</label><label><input type="checkbox" id="s-filename_underscores" ${s.filename_underscores?"checked":""} style="width:auto"> Leerzeichen in Dateinamen durch _ ersetzen</label><label><input type="checkbox" id="s-embed_single" ${s.embed_single?"checked":""} style="width:auto"> Einzel-PDFs: Metadaten in die PDF schreiben (statt CSV)</label><label><input type="checkbox" id="s-pdf_meta_xmp" ${s.pdf_meta_xmp?"checked":""} style="width:auto"> Zusätzlich XMP-Metadaten schreiben</label><label><input type="checkbox" id="s-ocr_output" ${s.ocr_output?"checked":""} style="width:auto"> Wenn OCR lief: die OCR-Version in den Ausgabeordner legen</label>`;dlg.showModal()}
-async function saveSettings(){const b={};SF.forEach(([k])=>b[k]=$("s-"+k).value);b.use_ai=$("s-use_ai").checked;b.use_blechwiki=$("s-use_blechwiki").checked;b.filename_underscores=$("s-filename_underscores").checked;b.embed_single=$("s-embed_single").checked;b.pdf_meta_xmp=$("s-pdf_meta_xmp").checked;b.ocr_output=$("s-ocr_output").checked;await api("/api/settings","POST",b);dlg.close();await rescan();poll()}
 function renderProg(){const n=S.items.length,b=$("progbar");
  const busy=S.items.filter(i=>["wartet","ocr","analyse"].includes(i.status)).length;
  if(!n||!busy){b.style.display="none";return}
@@ -333,6 +372,102 @@ async function edComb(f,v){const c=S.combined;c[f]=v;c.edited=true;if(f=="title"
 async function resetCombined(){await api("/api/combined","DELETE");S.combined=await api("/api/combined");renderResult();syncName()}
 async function ctxAll(){await api("/api/ctx","PUT",{note:$("c-note").value,toc:$("c-toc").value,offset:+$("c-off").value||0})}
 async function reanalyzeAll(){await ctxAll();await api("/api/reanalyze_all","POST");poll()}
+// ---------------------------------------------------------------- Einstellungen
+// Felder: [Schlüssel, Bezeichnung, Art, Hilfetext, Optionen]; Art: text, dir, file, select, check, number
+const STABS=[
+ ["paths","Ordner & Datenbank",[
+  ["#","Ordner"],
+  ["output_dir","Ausgabeordner","dir","Hierhin schreibt das Werkzeug PDFs und CSV. Am besten der Ordner, aus dem du in MobileSheets importierst."],
+  ["#","Datenbank"],
+  ["localstate_dir","MobileSheets-Ordner (LocalState)","dir","Hier wird die MobileSheets-Datenbank gesucht. Sie wird nur als Kopie gelesen und nie verändert."],
+  ["lib_csv","Bibliotheks-CSV (optional)","file","Rückfall, wenn keine Datenbank nutzbar ist: ein CSV-Export der Bibliothek für den Abgleich."]]],
+ ["analysis","Analyse",[
+  ["#","Texterkennung (OCR)"],
+  ["ocr_mode","OCR","select","Gescannte PDFs ohne Textebene brauchen OCR, damit Titel und Namen erkannt werden.",
+   [["auto","Automatisch (nur wenn die PDF keinen Text hat)"],["always","Immer"],["never","Nie"]]],
+  ["ocr_lang","OCR-Sprachen","text","Tesseract-Kürzel, mit + verbunden, z. B. deu+eng+lat."],
+  ["ocr_psm","Tesseract-Seitenmodus","select","Für Noten passt meist „Verstreuter Text“.",
+   [["3","3 – automatisch"],["4","4 – eine Textspalte"],["6","6 – ein Textblock"],["11","11 – verstreuter Text"],["12","12 – verstreuter Text mit Ausrichtung"]]],
+  ["ocr_pages","OCR-Seiten","text","Leer = alle Seiten. Z. B. 1-3, um nur die ersten Seiten zu erkennen (schneller)."],
+  ["#","KI"],
+  ["use_ai","KI-Unterstützung (Claude) für die Erkennung nutzen","check","Liest Titel, Komponist und Arrangeur aus dem Text. Ohne KI greift die einfache Regel-Erkennung."],
+  ["claude_cmd","Claude-Befehl","text","Name oder Pfad des Claude-Programms."],
+  ["ai_timeout","Zeitlimit KI (Sekunden)","number","Danach wird ohne KI weitergemacht."],
+  ["#","Internet"],
+  ["use_blechwiki","BlechWiki abfragen","check","Ergänzt Besetzung, Heft-Nummer und fehlende Komponisten. Braucht Internet."]]],
+ ["output","Ausgabe",[
+  ["#","PDF"],
+  ["embed_single","Einzel-PDFs: Metadaten direkt in die PDF schreiben","check","Sonst wird eine CSV daneben gelegt."],
+  ["pdf_meta_xmp","Zusätzlich XMP-Metadaten schreiben","check",""],
+  ["pdf_multi_sep","Trennzeichen für Mehrfachwerte in PDF-Metadaten","text","Z. B. „, “ zwischen zwei Komponisten."],
+  ["ocr_output","Wenn OCR lief: die OCR-Version ausgeben","check","Die PDF im Ausgabeordner ist dann durchsuchbar."],
+  ["#","Dateien und CSV"],
+  ["filename_underscores","Leerzeichen in Dateinamen durch _ ersetzen","check",""],
+  ["csv_delimiter","CSV-Trennzeichen","select","Muss zur Import-Einstellung in MobileSheets passen.",[[";","Semikolon ;"],[",","Komma ,"],["\t","Tabulator"]]]]],
+ ["profiles","Profile",null]];
 const PICK={output_dir:"dir",localstate_dir:"dir",lib_csv:"file"};
+let STAB="paths",SD=null,PD=null,PSEL=0,SORIG="";
+function profSnapshot(){return JSON.stringify([SD,PD.map(p=>[p.name,p.f])])}
+function openSettings(tab){SD={...S.settings};
+ PD=Object.entries(S.profiles||{}).map(([n,f])=>({orig:n,name:n,f:JSON.parse(JSON.stringify(f))}));
+ PSEL=0;STAB=tab||"paths";SORIG=profSnapshot();$("sinfo").textContent="";renderSettings();dlg.showModal()}
+function closeSettings(){collectSettings();collectChips();if(profSnapshot()!==SORIG&&!confirm("Änderungen verwerfen?"))return;dlg.close()}
+function setTab(t){collectSettings();collectChips();STAB=t;renderSettings()}
+function renderSettings(){$("snav").innerHTML=STABS.map(([k,t])=>`<button class="${k==STAB?'sel':''}" onclick="setTab('${k}')">${t}</button>`).join("");
+ const tab=STABS.find(x=>x[0]==STAB);if(!tab[2]){renderProfiles();return}
+ $("sform").innerHTML=tab[2].map(([k,t,kind,help,opts])=>{if(k=="#")return `<h4>${esc(t)}</h4>`;const v=SD[k],h=help?`<div class="hl">${esc(help)}</div>`:"";
+  if(kind=="check")return `<div class="sr ck"><label><input type="checkbox" id="s-${k}" ${v?"checked":""}> ${esc(t)}</label>${h}</div>`;
+  let c;if(kind=="select"){const o=[...opts];if(!o.some(x=>x[0]==String(v)))o.push([String(v),String(v)]);
+   c=`<select id="s-${k}">${o.map(([a,b])=>`<option value="${esc(a)}" ${a==String(v)?"selected":""}>${esc(b)}</option>`).join("")}</select>`}
+  else c=`<input id="s-${k}" ${kind=="number"?'type="number" min="10"':''} value="${esc(v)}">${PICK[k]?`<button type="button" onclick="pick('${k}','${PICK[k]}')">Wählen …</button>`:""}`;
+  return `<div class="sr"><label for="s-${k}">${esc(t)}</label><div class="ctl">${c}</div>${h}</div>`}).join("")}
+function collectSettings(){STABS.forEach(([,,rows])=>(rows||[]).forEach(([k,,kind])=>{const e=$("s-"+k);if(!e||k=="#")return;
+ SD[k]=kind=="check"?e.checked:kind=="number"?(parseInt(e.value)||SD[k]):e.value}))}
 async function pick(k,kind){const r=await api("/api/pick","POST",{kind,initial:$("s-"+k).value});if(r.path)$("s-"+k).value=r.path;else if(r.err)alert(r.err)}
+// Profile: Liste links, Editor rechts; gespeichert wird zusammen mit den Einstellungen.
+// Reihenfolge im Editor: die typischen Ensemble-Felder zuerst
+const PF=["collections","customgroups","sourcetypes","setlists","genres","keywords","custom",...F.filter(f=>!["collections","customgroups","sourcetypes","setlists","genres","keywords","custom"].includes(f))];
+function renderProfiles(){const p=PD[PSEL];
+ const list=PD.map((x,i)=>{const n=Object.values(x.f).reduce((a,v)=>a+v.length,0);
+  return `<li class="${i==PSEL?'sel':''}" onclick="selProf(${i})"><span>${esc(x.name||"(ohne Namen)")}</span><span class="c">${n} ${n==1?"Wert":"Werte"}</span></li>`}).join("");
+ $("sform").innerHTML=`<div class="pw"><div class="pl"><ul>${list||'<li style="cursor:default;color:#6b7280">Noch keine Profile</li>'}</ul>
+  <div class="pbtn"><button onclick="newProf()">+ Neu</button><button onclick="dupProf()" ${p?"":"disabled"}>Duplizieren</button><button onclick="delProf()" ${p?"":"disabled"}>Löschen</button></div>
+  <div class="sub">Ein Profil ergänzt seine Werte in jedem Song, es überschreibt nichts.</div></div>
+  <div class="pe">${p?profEditor(p):'<p class="sub">Lege mit „+ Neu“ ein Profil an, z. B. für ein Ensemble.</p>'}</div></div>`}
+function profEditor(p){const dup=PD.some((x,i)=>i!=PSEL&&x.name.trim().toLowerCase()==p.name.trim().toLowerCase());
+ return `<div class="pf"><label>Name</label><div><input id="p-name" value="${esc(p.name)}" style="width:100%;box-sizing:border-box;padding:4px 6px" oninput="PD[PSEL].name=this.value;profNameCheck()">
+  <div class="sub bad" id="p-nerr">${!p.name.trim()?"Bitte einen Namen eingeben.":dup?"Diesen Namen gibt es schon.":""}</div></div></div>
+  <h4>Werte, die das Profil ergänzt</h4><div class="sub" style="margin-bottom:6px">Eingabe mit Enter übernehmen. Vorschläge kommen aus deiner Datenbank; neue Werte sind blau.</div>
+  ${PF.map(f=>`<div class="pf"><label>${L[f]}</label><div class="chips" onclick="this.querySelector('input').focus()">${(p.f[f]||[]).map((v,i)=>`<span class="chip ${known(f,v)?'':'new'}" title="${known(f,v)?'':'Noch nicht in der Datenbank'}">${esc(v)}<button title="Entfernen" onclick="event.stopPropagation();delVal('${f}',${i})">×</button></span>`).join("")}
+   <input data-pf="${f}" list="dl-${f}" onfocus="dl(this,'${f}')" onkeydown="chipKey(event,'${f}')" onchange="if(LIB[this.dataset.pf]&&LIB[this.dataset.pf].includes(this.value))addVal('${f}',this.value)" placeholder="${(p.f[f]||[]).length?'':'+ Wert'}"></div></div>`).join("")}`}
+function known(f,v){return (LIB[f]||[]).some(x=>x.toLowerCase()==v.toLowerCase())}
+function profNameCheck(){const p=PD[PSEL],dup=PD.some((x,i)=>i!=PSEL&&x.name.trim().toLowerCase()==p.name.trim().toLowerCase());
+ $("p-nerr").textContent=!p.name.trim()?"Bitte einen Namen eingeben.":dup?"Diesen Namen gibt es schon.":"";
+ const li=document.querySelectorAll(".pl li")[PSEL];if(li)li.firstChild.textContent=p.name||"(ohne Namen)"}
+function collectChips(){if(!PD)return;document.querySelectorAll("#sform input[data-pf]").forEach(i=>{if(i.value.trim()){pushVal(i.dataset.pf,i.value);i.value=""}})}
+function pushVal(f,v){const p=PD[PSEL];if(!p)return;v.split("|").map(x=>x.trim()).filter(Boolean).forEach(x=>{const a=p.f[f]||(p.f[f]=[]);if(!a.some(y=>y.toLowerCase()==x.toLowerCase()))a.push(x)})}
+function addVal(f,v){pushVal(f,v);renderProfiles();const i=document.querySelector(`#sform input[data-pf="${f}"]`);if(i)i.focus()}
+function chipKey(e,f){const i=e.target;if(e.key=="Enter"||e.key=="|"){e.preventDefault();if(i.value.trim())addVal(f,i.value)}
+ else if(e.key=="Backspace"&&!i.value&&(PD[PSEL].f[f]||[]).length){PD[PSEL].f[f].pop();addVal(f,"")}}
+function delVal(f,i){collectChips();PD[PSEL].f[f].splice(i,1);if(!PD[PSEL].f[f].length)delete PD[PSEL].f[f];renderProfiles()}
+function selProf(i){collectChips();PSEL=i;renderProfiles()}
+function uniqName(b){let n=b,k=2;while(PD.some(x=>x.name.toLowerCase()==n.toLowerCase()))n=`${b} ${k++}`;return n}
+function newProf(){collectChips();PD.push({orig:null,name:uniqName("Neues Profil"),f:{}});PSEL=PD.length-1;renderProfiles();const n=$("p-name");n.focus();n.select()}
+function dupProf(){collectChips();const p=PD[PSEL];PD.push({orig:null,name:uniqName(p.name+" (Kopie)"),f:JSON.parse(JSON.stringify(p.f))});PSEL=PD.length-1;renderProfiles()}
+function delProf(){const p=PD[PSEL];if(!confirm(`Profil „${p.name}“ löschen?`))return;PD.splice(PSEL,1);PSEL=Math.max(0,PSEL-1);renderProfiles()}
+async function saveSettings(){collectSettings();collectChips();
+ const names=PD.map(p=>p.name.trim()),bad=names.findIndex((n,i)=>!n||names.findIndex(m=>m.toLowerCase()==n.toLowerCase())!=i);
+ if(bad>=0){STAB="profiles";PSEL=bad;renderSettings();$("sinfo").innerHTML='<span class="bad">Bitte jedem Profil einen eigenen Namen geben.</span>';return}
+ try{const r=await api("/api/settings","POST",SD);
+  const profs={},renamed={};PD.forEach(p=>{profs[p.name.trim()]=p.f;if(p.orig&&p.orig!=p.name.trim())renamed[p.orig]=p.name.trim()});
+  if(JSON.stringify(PD.map(p=>[p.orig,p.name,p.f]))!==JSON.stringify(Object.entries(S.profiles||{}).map(([n,f])=>[n,n,f])))
+   await api("/api/profiles","PUT",{profiles:profs,renamed});
+  dlg.close();await rescan();poll();
+  if(r.warn&&r.warn.length)showMsg("Einstellungen gespeichert, aber:\n"+r.warn.join("\n"),"err")}
+ catch(e){$("sinfo").innerHTML=`<span class="bad">Fehler: ${esc(e.message)}</span>`}}
+// Profil des Laufs (Schritt 1)
+function renderRunProfile(){const sel=$("runprof"),names=Object.keys(S.profiles||{});
+ if(document.activeElement!==sel)sel.innerHTML=`<option value="">– kein Profil –</option>`+names.map(n=>`<option ${n==S.profile?"selected":""}>${esc(n)}</option>`).join("");
+ $("runprofinfo").textContent=S.profile?"wird auf jeden Song dieses Laufs angewendet":""}
+async function setRunProfile(n){try{await api("/api/run/profile","POST",{name:n})}catch(e){alert(e.message)}ver=-1;poll()}
 </script></body></html>

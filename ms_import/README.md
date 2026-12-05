@@ -90,7 +90,7 @@ mobile_sheets/
     ├── app.py              Server, Verarbeitung, Export
     ├── dbread.py           Lesezugriff auf die Datenbankkopie
     ├── blechwiki.py        Abfrage von BlechWiki (Besetzung, Heft-Nr., Komponisten)
-    ├── profiles.json       Profile (Standardbelegungen)
+    ├── profiles.default.json  mitgelieferte Profile (Vorlage für profiles.json)
     ├── requirements.txt
     ├── launcher.pyw        Start ohne Konsole: Server im Hintergrund, App-Fenster, Verknüpfungen
     ├── start.bat           ruft launcher.pyw auf
@@ -132,7 +132,14 @@ mobile_sheets/
 
 ### 3.2 Profile
 
-`ms_import/profiles.json` enthält Profile als Zuordnung Feld → Liste von Werten. Ein Profil **ergänzt** Werte, überschreibt nichts. Aktuell:
+Ein Profil ist eine Zuordnung Feld → Liste von Werten, z. B. für ein Ensemble. Ein Profil **ergänzt** Werte, überschreibt nichts.
+
+- **Verwalten:** Einstellungen → Reiter **Profile** (oder in Schritt 1 „Profile bearbeiten …“). Links die Liste mit **+ Neu**, **Duplizieren** und **Löschen**, rechts Name und Werte pro Feld. Werte mit Enter übernehmen; Vorschläge kommen aus der Datenbank, Werte, die es dort noch nicht gibt, sind blau. Gespeichert wird mit „Speichern“ zusammen mit den übrigen Einstellungen.
+- **Profil für den Lauf:** In Schritt 1 lässt sich ein Profil vorwählen. Es wird auf alle schon vorhandenen und auf jeden neu analysierten Song angewendet und bleibt für den nächsten Lauf stehen. Abwählen entfernt bereits ergänzte Werte nicht.
+- **Nachträglich:** unten „Profil: … Auf alle anwenden“.
+- Ergänzte Werte tragen die Herkunft **PR** (Profil).
+
+Die Profile liegen in `ms_import/profiles.json`. Diese Datei ist lokal und nicht im Git, damit ein `git pull` sie nicht überschreibt. Fehlt sie, legt das Werkzeug sie aus der mitgelieferten `profiles.default.json` an:
 
 ```json
 {
@@ -141,7 +148,11 @@ mobile_sheets/
 }
 ```
 
-Gültige Feldnamen: `composers, artists, albums, genres, keys, signatures, custom, tempos, setlists, collections, customgroups, sourcetypes, keywords`. Die Datei wird bei jedem Aufruf neu gelesen. Ein Editor in der Oberfläche fehlt noch.
+Gültige Feldnamen: `composers, artists, albums, genres, keys, signatures, custom, tempos, setlists, collections, customgroups, sourcetypes, keywords`. Unbekannte Felder und leere Werte werden beim Laden verworfen.
+
+### 3.3 Einstellungen
+
+Der Dialog „Einstellungen“ hat vier Reiter: **Ordner & Datenbank** (Ausgabeordner, LocalState-Ordner, Bibliotheks-CSV, je mit „Wählen …“), **Analyse** (OCR, KI, BlechWiki), **Ausgabe** (PDF-Metadaten, Dateinamen, CSV-Trennzeichen) und **Profile**. Jede Option hat einen kurzen Erklärtext. Beim Speichern wird geprüft, ob Ordner und CSV existieren; sonst erscheint ein Hinweis. Abbrechen oder Esc fragt nach, wenn etwas geändert wurde.
 
 ---
 
@@ -414,7 +425,7 @@ Alles unter `http://127.0.0.1:8765`. JSON, keine Authentifizierung (nur lokal).
 | `GET /api/combined` | der Song des Modus `onesong` (Feld `edited` = angepasst) |
 | `PUT /api/combined` | angepassten Song des Modus `onesong` speichern (`song`), liefert Warnungen und Duplikat-Flag |
 | `DELETE /api/combined` | Anpassung verwerfen, Song wieder aus den Dateien berechnen |
-| `POST /api/settings` | Einstellungen speichern (nur bekannte Schlüssel) |
+| `POST /api/settings` | Einstellungen speichern (nur bekannte Schlüssel); `warn` nennt fehlende Ordner/Dateien |
 | `POST /api/db/scan` | Datenbanken neu suchen |
 | `POST /api/db/select` | Datenbank wählen, kopieren, lesen, `last_db` speichern |
 | `POST /api/upload` | PDFs hochladen (multipart, Feld `files`). 400 ohne gewählten Fall und im Fall `multi` bei mehr als einer PDF |
@@ -428,6 +439,9 @@ Alles unter `http://127.0.0.1:8765`. JSON, keine Authentifizierung (nur lokal).
 | `POST /api/run/options` | Fall (`mode`) und Dateiname (`merge_name`) setzen. 400 bei `multi` mit mehr als einer Datei; analysiert neu, wenn sich die Songerkennung ändert |
 | `POST /api/apply_all` | Wert in allen Songs ergänzen (`field`, `value`) |
 | `POST /api/apply_profile` | Profil auf alle Songs anwenden (`name`) |
+| `GET /api/profiles` | alle Profile |
+| `PUT /api/profiles` | alle Profile ersetzen (`profiles`, optional `renamed` alt → neu) |
+| `POST /api/run/profile` | Profil für den Lauf vorwählen (`name`, leer = keins) |
 | `POST /api/pick` | Ordner- oder Dateidialog öffnen (`kind` = dir/file, `initial`) |
 | `POST /api/run/start` | Export ausführen (400 bei Fehlern in den Daten) |
 | `POST /api/run/reset` | Lauf leeren, Datenbank neu kopieren |

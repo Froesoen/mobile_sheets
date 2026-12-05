@@ -59,7 +59,7 @@ LIB = dbread.empty_library("Noch nicht geladen")
 #   ""      = noch kein Fall gewaehlt
 RUN_MODES = ("each", "onesong", "multi", "merge")
 NO_BOOK = "-"  # item["book"]: Fall multi ohne BlechWiki-Heft analysieren
-STATE = {"ver": 0, "libver": 0, "items": [], "merge": False, "merge_name": "", "mode": "",
+STATE = {"ver": 0, "libver": 0, "items": [], "merge": False, "merge_name": "", "mode": "", "profile": "",
          "db": {"selected": "", "msg": "", "dbs": []}, "done": [],
          "ctx": {"note": "", "toc": "", "offset": 0},
          "combined_edit": None}  # Modus onesong: vom Nutzer angepasster Song (None = aus den Dateien berechnet)
@@ -75,6 +75,40 @@ def load_json(p, default):
 SETTINGS = {**DEFAULTS, **load_json(BASE / "settings.json", {})}
 if not SETTINGS["localstate_dir"]:
     SETTINGS["localstate_dir"] = dbread.default_localstate()
+
+
+# Profile: Feld -> Liste von Werten. Die Nutzerdatei profiles.json ist lokal (nicht im Git);
+# fehlt sie, wird sie aus der mitgelieferten profiles.default.json angelegt.
+PROFILES_FILE = BASE / "profiles.json"
+PROFILES_DEFAULT = BASE / "profiles.default.json"
+
+
+def clean_profile(prof):
+    """Nur bekannte Listenfelder, Werte als getrimmte Strings ohne Leere und Dubletten."""
+    out = {}
+    for f in LIST_FIELDS:
+        v = (prof or {}).get(f)
+        vals = v if isinstance(v, list) else split_vals(v) if isinstance(v, str) else []
+        vals = split_vals(join_vals([str(x).strip() for x in vals if str(x).strip()]))
+        if vals:
+            out[f] = vals
+    return out
+
+
+def load_profiles():
+    if not PROFILES_FILE.exists() and PROFILES_DEFAULT.exists():
+        try:
+            shutil.copyfile(PROFILES_DEFAULT, PROFILES_FILE)
+        except OSError:
+            return load_json(PROFILES_DEFAULT, {})
+    data = load_json(PROFILES_FILE, {})
+    return {str(k): clean_profile(v) for k, v in data.items()} if isinstance(data, dict) else {}
+
+
+def save_profiles(profiles):
+    tmp = PROFILES_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(profiles, indent=2, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, PROFILES_FILE)
 
 
 def save_settings():
@@ -201,6 +235,14 @@ def tag(song, f, code, detail="", vals=None):
 def tag_song(song, code, detail="", fields=None):
     for f in fields or src_fields():
         tag(song, f, code, detail)
+
+
+def apply_profile_song(song, name, prof):
+    """Ergaenzt die Werte eines Profils in einem Song (ueberschreibt nichts)."""
+    for f, vals in prof.items():
+        if f in LIST_FIELDS and vals:
+            song[f] = join_vals(split_vals(song.get(f)) + vals)
+            tag(song, f, "PR", "Profil \u00bb" + name + "\u00ab", vals)
 
 
 def merge_src(dst, other):
@@ -917,6 +959,9 @@ def analyze(item):
         if not s["pages"] and len(songs) == 1:
             s["pages"] = f"1-{n}"
             tag(s, "pages", "ABL", "ganze PDF")
+        prof = load_profiles().get(STATE.get("profile") or "")
+        if prof:  # fuer den Lauf vorgewaehltes Profil
+            apply_profile_song(s, STATE["profile"], prof)
         sync_src(s, "TX", "PDF-Text")
         check_song(s, item["name"] if len(songs) == 1 else "")
     item["songs"] = songs
@@ -1189,7 +1234,7 @@ def public_item(it):
 def state():
     # deepcopy unter der Sperre: FastAPI serialisiert erst nach dem return, also ausserhalb von LOCK
     with LOCK:
-        return copy.deepcopy({**{k: STATE[k] for k in ("ver", "libver", "merge", "merge_name", "mode", "db", "done")},
+        return copy.deepcopy({**{k: STATE[k] for k in ("ver", "libver", "merge", "merge_name", "mode", "profile", "db", "done")},
                 "items": [{**public_item(i), "out": "csv" if STATE["merge"] else output_mode(i)} for i in STATE["items"]],
                 "settings": SETTINGS, "lib_msg": LIB["msg"], "lib_source": LIB["source"], "ctx": STATE["ctx"],
                 "combined": combined_song() if STATE.get("mode") == "onesong" and STATE["items"] else None,
@@ -1199,7 +1244,7 @@ def state():
                               r"C:\Program Files\Tesseract-OCR\tesseract.exe",
                               r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe")),
                           "ghostscript": bool(shutil.which("gswin64c") or shutil.which("gs"))},
-                "profiles": load_json(BASE / "profiles.json", {}), "fields": LIST_FIELDS})
+                "profiles": load_profiles(), "fields": LIST_FIELDS})
 
 
 @app.get("/api/combined")
@@ -1251,7 +1296,13 @@ def set_settings(body: dict):
             SETTINGS[k] = v
     save_settings()
     bump()
-    return {"ok": True}
+    warn = []
+    for k, t in (("output_dir", "Ausgabeordner"), ("localstate_dir", "LocalState-Ordner")):
+        if SETTINGS.get(k) and not os.path.isdir(SETTINGS[k]):
+            warn.append(f"{t} existiert nicht: {SETTINGS[k]}")
+    if SETTINGS.get("lib_csv") and not os.path.isfile(SETTINGS["lib_csv"]):
+        warn.append(f"Bibliotheks-CSV nicht gefunden: {SETTINGS['lib_csv']}")
+    return {"ok": True, "warn": warn}
 
 
 @app.post("/api/db/scan")
@@ -1436,23 +1487,69 @@ def apply_all(body: dict):
     return {"ok": True}
 
 
-@app.post("/api/apply_profile")
-def apply_profile(body: dict):
-    prof = load_json(BASE / "profiles.json", {}).get(body["name"])
-    if not prof:
-        raise HTTPException(404, "Profil nicht gefunden")
+def apply_profile_run(name, prof):
     with LOCK:
         for it in STATE["items"]:
             for s in it["songs"]:
-                for f, vals in prof.items():
-                    if f in LIST_FIELDS:
-                        vals = [str(v) for v in (vals if isinstance(vals, list) else [vals])]
-                        s[f] = join_vals(split_vals(s[f]) + vals)
-                        tag(s, f, "PR", "Profil \u00bb" + body["name"] + "\u00ab", vals)
+                apply_profile_song(s, name, prof)
                 sync_src(s, "HAND", "von Hand")
                 check_song(s, "")
+        if STATE.get("combined_edit") is not None:  # angepasster Song im Fall onesong
+            apply_profile_song(STATE["combined_edit"], name, prof)
+
+
+@app.post("/api/apply_profile")
+def apply_profile(body: dict):
+    prof = load_profiles().get(body.get("name") or "")
+    if prof is None:
+        raise HTTPException(404, "Profil nicht gefunden")
+    apply_profile_run(body["name"], prof)
     bump()
     return {"ok": True}
+
+
+@app.post("/api/run/profile")
+def run_profile(body: dict):
+    """Waehlt das Profil des Laufs vor ("" = keins); es wird auf jeden neu analysierten Song angewendet."""
+    name = str(body.get("name") or "")
+    prof = load_profiles().get(name) if name else None
+    if name and prof is None:
+        raise HTTPException(404, "Profil nicht gefunden")
+    if name and name != STATE.get("profile"):
+        apply_profile_run(name, prof)  # schon vorhandene Songs bekommen es gleich mit
+    STATE["profile"] = name
+    bump()
+    return {"ok": True}
+
+
+@app.get("/api/profiles")
+def get_profiles():
+    return load_profiles()
+
+
+@app.put("/api/profiles")
+def put_profiles(body: dict):
+    """Ersetzt alle Profile (Anlegen, Umbenennen, Bearbeiten, Loeschen aus dem Einstellungsdialog)."""
+    profs = body.get("profiles")
+    if not isinstance(profs, dict):
+        raise HTTPException(400, "Profile fehlen")
+    out, seen = {}, set()
+    for name, prof in profs.items():
+        name = str(name).strip()
+        if not name:
+            raise HTTPException(400, "Ein Profil hat keinen Namen")
+        if name.casefold() in seen:
+            raise HTTPException(400, f"Der Profilname \u00bb{name}\u00ab kommt doppelt vor")
+        seen.add(name.casefold())
+        out[name] = clean_profile(prof if isinstance(prof, dict) else {})
+    save_profiles(out)
+    ren = body.get("renamed") or {}  # alter Name -> neuer Name, damit die Vorwahl des Laufs folgt
+    cur = STATE.get("profile") or ""
+    if cur in ren:
+        cur = str(ren[cur]).strip()
+    STATE["profile"] = cur if cur in out else ""
+    bump()
+    return out
 
 
 @app.post("/api/run/start")
