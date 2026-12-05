@@ -113,7 +113,7 @@ mobile_sheets/
 
 ### 3.1 Ablauf eines Laufs
 
-1. **Datenbank wählen.** Beim Start sucht das Tool im `LocalState`-Ordner von MobileSheets nach SQLite-Dateien. Es lädt automatisch die zuletzt gewählte Datenbank, falls sie noch existiert, sonst die einzige gefundene. Gibt es mehrere, wählst du oben aus. „Neu kopieren“ lädt die Datenbank erneut, „Suchen“ scannt den Ordner neu. Ohne Datenbank läuft das Tool ohne Abgleich weiter.
+1. **Datenbank wählen** (in der Kopfzeile; der Punkt ist grün, wenn eine Datenbank geladen ist, Details im Tooltip). Daneben zeigt ein Abzeichen, ob Werkzeuge fehlen. Beim Start sucht das Tool im `LocalState`-Ordner von MobileSheets nach SQLite-Dateien. Es lädt automatisch die zuletzt gewählte Datenbank, falls sie noch existiert, sonst die einzige gefundene. Gibt es mehrere, wählst du oben aus. „Neu kopieren“ lädt die Datenbank erneut, „Suchen“ scannt den Ordner neu. Ohne Datenbank läuft das Tool ohne Abgleich weiter.
 2. **Fall wählen.** Oben stehen vier Schaltflächen (Kapitel 4). Erst danach erscheint die Ablagefläche. Der Fall bestimmt die Songerkennung, die Ansicht und die Ausgabe. Gemischte Läufe gibt es nicht.
 3. **PDFs hinzufügen** per Drag&Drop oder Klick auf die Fläche. Im Fall „Eine PDF mit mehreren Songs“ geht genau eine PDF. Jede PDF wird im Hintergrund verarbeitet (Status: wartet, OCR läuft, Analyse läuft, bereit, Fehler). Spinner und Balken zeigen die Aktivität, oben steht ein Gesamtfortschritt.
 4. **Zusatzinfos für die KI** (einklappbar, gelten für alle Dateien des Laufs): Hinweis. Nur im Fall „Eine PDF mit mehreren Songs“ zusätzlich Inhaltsverzeichnis (eine Zeile pro Stück, optional mit Seitenzahl am Ende) und Seitenverschiebung (Druckseite 1 = PDF-Seite 1 + Wert). Danach „Neu analysieren“.
@@ -122,9 +122,11 @@ mobile_sheets/
    - **Mehrere PDFs zu einer Sammel-PDF:** dieselbe Tabelle, zusätzlich ↑ ↓ für die Reihenfolge, dazu der Dateiname der Sammel-PDF.
    - **Ein Song aus mehreren PDFs:** eine Liste der Dateien mit ↑ ↓, Seiten im Ergebnis und erkanntem Titel. Darunter der Dateiname und der Block „Ergebnis: Dieser Song wird geschrieben“ (Kapitel 4).
    - **Eine PDF mit mehreren Songs:** der Dateiblock mit einer Zeile pro Song (Titel, Seiten, alle Felder). `+ Song` fügt einen Song hinzu, `–` löscht ihn. Im Feld **Heft (BlechWiki)** steht das Heft, das aus dem Dateinamen geraten wurde; es lässt sich suchen und ändern (ohne Umlaute tippen, siehe 12.9). Alle Stücke des Hefts werden den Seiten zugeordnet, mit Komponisten, Besetzung und Heft als Album. Die blaue Zeile nennt, wie viele Stücke zugeordnet wurden und welche fehlen. „Ohne Heft“ erkennt die Songs stattdessen über Inhaltsverzeichnis, KI oder Heuristik.
-   - Mehrfachwerte mit `|` trennen (zum Beispiel `Lammel, Helmut|Bicheler, Urs`). Das ⇉ in der Spaltenüberschrift übernimmt den Wert der ersten Zeile für alle Songs (ergänzend). Orange Zeilen sind Duplikate in der Datenbank. Das blockiert den Export nicht.
+   - Mehrfachwerte mit `|` trennen (zum Beispiel `Lammel, Helmut|Bicheler, Urs`). Das ⇉ in der Spaltenüberschrift übernimmt den Wert der ersten Zeile für alle Songs (ergänzend).
+   - **Spalten:** Standardmäßig erscheinen Titel, Seiten, Komponisten, Künstler/Arr., Setlisten, Alben und Besetzung. „Alle Felder anzeigen“ blendet die übrigen ein; die Wahl merkt sich der Browser. Datei und Titel bleiben beim seitlichen Scrollen links stehen.
+   - **Hinweise** stehen als Abzeichen mit Anzahl in der Spalte Hinweise, der Text erscheint beim Darüberfahren oder per Klick. Orange: Duplikat (blockiert den Export nicht), gelb: bitte prüfen, blau: Information. Unsichere Felder sind gelb hinterlegt (Titel mit niedriger Konfidenz, Namen mit abweichender DB-Schreibweise). Wer den Titel von Hand ändert, bestätigt ihn; die Markierung verschwindet.
 6. **Für alle Songs ergänzen** (unten, nicht im Fall „Ein Song aus mehreren PDFs“): wählt ein Feld und fügt einen Wert in jedem Song hinzu. Überschreibt nichts. Daneben **Profile**: „Auf alle anwenden“ ergänzt mehrere Felder gleichzeitig.
-7. **Start** schreibt die Ausgabe. Unter dem Knopf steht pro Datei ✔ (geschrieben) oder ⚠ (Hinweis). Der Export wird abgelehnt, wenn ein Song keinen Titel oder keine gültigen Seiten hat.
+7. **Ausgabe:** Die Leiste unten bleibt beim Scrollen sichtbar und zeigt Dateien, Songs und Songs mit Hinweis. **Start** ist gesperrt, solange noch analysiert wird, und schreibt die Ausgabe. Darüber erscheint ein Ergebnisfeld mit ✔ (geschrieben) oder ⚠ (Hinweis) pro Datei. Der Export wird abgelehnt, wenn ein Song keinen Titel oder keine gültigen Seiten hat.
 8. **Zurücksetzen / neuer Lauf** leert Dateien und Zusatzinfos und zieht eine frische Datenbankkopie. Der gewählte Fall bleibt stehen.
 
 ### 3.2 Profile
@@ -306,7 +308,7 @@ FastAPI-Server (app.py, uvicorn, 127.0.0.1:8765)
 
 ### 9.4 Oberfläche
 
-Eine Datei ohne Build-Schritt. Globale Variable `S` hält den letzten Serverzustand. `render()` zeichnet bei neuer Version neu, aber nicht, solange du in einem Feld des Dateibereichs tippst (dann wird `pending` gesetzt und nach dem Verlassen nachgeholt). Eingaben speichert `ed()` bei `change` per `PUT /api/item/{id}/songs`. Die Antwort enthält nur Warnungen und Duplikat-Flag, damit die Eingabefelder nicht überschrieben werden. Wichtige Funktionen: `render`, `renderCases`, `setCase`, `renderItems` (verteilt auf `rowsHtml` für `each`/`merge`, `filesHtml` für `onesong`, `itemHtml` für `multi`), `renderResult`, `renderProg`, `renderCtx`, `renderAll`, `syncName`, `runOpts`, `startRun`, `openSettings`.
+Eine Datei ohne Build-Schritt. Globale Variable `S` hält den letzten Serverzustand. `render()` zeichnet bei neuer Version neu, aber nicht, solange du in einem Feld des Dateibereichs tippst (dann wird `pending` gesetzt und nach dem Verlassen nachgeholt). Eingaben speichert `ed()` bei `change` per `PUT /api/item/{id}/songs`. Die Antwort enthält nur Warnungen und Duplikat-Flag, damit die Eingabefelder nicht überschrieben werden. Wichtige Funktionen: `render`, `renderCases`, `setCase`, `renderItems` (verteilt auf `rowsHtml` für `each`/`merge`, `filesHtml` für `onesong`, `itemHtml` für `multi`), `renderResult`, `renderProg`, `renderCtx`, `renderAll`, `syncName`, `runOpts`, `startRun`, `openSettings`, `renderFoot` (Leiste unten), `warnHtml`/`wkind` (Hinweis-Abzeichen, Art aus dem Text), `fcls`/`markRow` (gelbe Felder), `VF` (sichtbare Spalten, Kernspalten in `CORE`).
 
 ---
 
@@ -611,3 +613,4 @@ Schlägt der Modus fehl (kein Heft, nicht erreichbar, kein Titel im Text), läuf
 | Dezember 2026 | Start ohne Konsole als App-Fenster (`launcher.pyw`), Verknüpfungen, Programmsymbol, `/api/ping`. |
 | Dezember 2026 | Modus umbenannt in „Ein Song aus mehreren PDFs“, Ergebnis-Tabelle des Modus editierbar (`PUT`/`DELETE /api/combined`). |
 | Dezember 2026 | Oberfläche nach vier Fällen: Fallwahl vor dem Hochladen, Songmodus pro PDF entfällt (`song_mode`), Fall `multi` mit genau einer PDF und Heft-Auswahl, eine Tabelle für einzelne PDFs und Sammel-PDF, Übersicht entfällt. Tests in `tests/test_cases.py`. |
+| Dezember 2026 | Optik: Schritte ① bis ④, Kernspalten mit Schalter „Alle Felder“, fixierte Datei- und Titelspalte, Hinweis-Abzeichen nach Art, gelbe unsichere Felder, feste Ausgabe-Leiste mit Zusammenfassung, Werkzeuge und Datenbank in der Kopfzeile. |
