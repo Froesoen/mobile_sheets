@@ -1009,8 +1009,25 @@ def find_item(iid):
 
 
 # --------------------------------------------------------------------- Export
-def safe_name(s):
-    s = re.sub(r'[<>:"/\\|?*]+', "_", s).strip(" .") or "song"
+WIN_RESERVED = {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"} | {f"{p}{c}" for p in ("COM", "LPT") for c in "123456789\u00b9\u00b2\u00b3"}
+
+
+def safe_name(s, maxlen=120):
+    """Macht aus einem Vorschlag einen gueltigen Windows-Dateinamen (ohne Endung)."""
+    s = str(s or "")
+    s = re.sub(r"[\x00-\x1f\x7f]+", " ", s)                 # Steuerzeichen (Zeilenumbrueche, Tabs)
+    s = re.sub(r'"([^"]*)"', "\u201e\\1\u201c", s)                 # "Titel" -> „Titel“
+    s = s.replace('"', "'")                                 # einzelne " -> '
+    s = re.sub(r"\s*:\s*", " - ", s)                         # Doppelpunkt -> Gedankenstrich
+    s = re.sub(r"\s*[/\\|]+\s*", " - ", s)                    # Trenner -> Gedankenstrich
+    s = re.sub(r"[<>?*]+", "", s)                           # sonst nicht erlaubt
+    s = re.sub(r"\s+", " ", s).strip()
+    s = re.sub(r"(\s*-\s*){2,}", " - ", s).strip(" -")
+    if len(s) > maxlen:
+        s = s[:maxlen]
+    s = s.rstrip(" .").lstrip(" ") or "song"
+    if s.split(".")[0].strip().upper() in WIN_RESERVED:
+        s = "_" + s                                         # CON, NUL, COM1 ... sind unter Windows gesperrt
     if SETTINGS.get("filename_underscores"):
         s = re.sub(r"\s+", "_", s)
     return s
@@ -1332,7 +1349,7 @@ async def upload(files: list[UploadFile] = File(...)):
     new = []
     for f in pdfs:
         iid = uuid.uuid4().hex[:8]
-        dst = UPLOADS / f"{iid}_{safe_name(f.filename)}"
+        dst = UPLOADS / f"{iid}_{safe_name(Path(f.filename).stem, 80)}.pdf"
         dst.write_bytes(await f.read())
         try:
             with pymupdf.open(dst) as d:
@@ -1566,6 +1583,23 @@ def run_start():
     STATE["done"] = do_export()
     bump()
     return {"written": STATE["done"]}
+
+
+@app.post("/api/open_output")
+def open_output():
+    # Oeffnet den Ausgabeordner im Explorer (auf dem Rechner, auf dem das Werkzeug laeuft)
+    d = SETTINGS.get("output_dir") or ""
+    if not d:
+        raise HTTPException(400, "Kein Ausgabeordner gesetzt (Einstellungen)")
+    try:
+        os.makedirs(d, exist_ok=True)
+        if hasattr(os, "startfile"):
+            os.startfile(d)  # noqa: S606  (Windows)
+        else:
+            subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", d])
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(500, f"Ordner konnte nicht ge\u00f6ffnet werden: {e}") from e
+    return {"ok": True, "path": d}
 
 
 @app.post("/api/run/reset")
