@@ -129,6 +129,9 @@ mobile_sheets/
 6. **Für alle Songs ergänzen** (unten, nicht im Fall „Ein Song aus mehreren PDFs“): wählt ein Feld und fügt einen Wert in jedem Song hinzu. Überschreibt nichts. Daneben **Profile**: „Auf alle anwenden“ ergänzt mehrere Felder gleichzeitig.
 7. **Ausgabe:** Die Leiste unten bleibt beim Scrollen sichtbar und zeigt Dateien, Songs und Songs mit Hinweis. **Start** ist gesperrt, solange noch analysiert wird, und schreibt die Ausgabe. Darüber erscheint ein Ergebnisfeld mit ✔ (geschrieben) oder ⚠ (Hinweis) pro Datei. Der Export wird abgelehnt, wenn ein Song keinen Titel oder keine gültigen Seiten hat.
 8. **Zurücksetzen / neuer Lauf** leert Dateien und Zusatzinfos und zieht eine frische Datenbankkopie. Der gewählte Fall bleibt stehen.
+9. **Ausgabeordner öffnen** öffnet den Ausgabeordner im Explorer (legt ihn an, falls er noch fehlt). Ohne gesetzten Ausgabeordner ist der Knopf ausgegraut.
+
+**Dateinamen** werden immer in gültige Windows-Namen umgewandelt, im Vorschlag und beim Schreiben: `"Titel"` wird zu `„Titel“`, ein einzelnes `"` zu `'`, `:` und `/ \ |` zu ` - `, `< > ? *` und Steuerzeichen (Zeilenumbrüche, Tabs) fallen weg, Punkte und Leerzeichen am Ende werden entfernt, reservierte Namen wie `CON`, `NUL`, `COM1` bekommen ein `_` davor, und der Name wird auf 120 Zeichen gekürzt.
 
 ### 3.2 Profile
 

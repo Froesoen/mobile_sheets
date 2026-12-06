@@ -138,7 +138,7 @@ a.lnk{color:#1d4ed8;cursor:pointer;text-decoration:underline}
 <div id="items"></div>
 <div class="bar" id="allbar"></div>
 <div class="bar" id="namebar" style="display:none">
- <b>Dateiname:</b> <input id="mname" style="width:300px" oninput="nameTouched=this.value!==''" onchange="runOpts()">
+ <b>Dateiname:</b> <input id="mname" style="width:300px" oninput="nameTouched=this.value!==''" onchange="this.value=safeName(this.value,true);runOpts()">
  <span id="modehint" style="color:#6b7280"></span>
 </div>
 <div class="item" id="resbox" style="display:none;padding:6px 12px"><b>Ergebnis: Dieser Song wird geschrieben</b>
@@ -148,7 +148,8 @@ a.lnk{color:#1d4ed8;cursor:pointer;text-decoration:underline}
 <div id="msg"></div>
 <div id="foot"><span class="n">4</span><b>Ausgabe</b><span id="sum"></span><span style="flex:1"></span>
  <button class="primary" id="startbtn" onclick="startRun()">Start</button>
- <button onclick="resetRun()">Zurücksetzen / neuer Lauf</button></div>
+ <button onclick="resetRun()">Zurücksetzen / neuer Lauf</button>
+ <button id="openoutbtn" onclick="openOutput()" title="Öffnet den Ausgabeordner im Explorer">Ausgabeordner öffnen</button></div>
 </main>
 <dialog id="dlg" oncancel="event.preventDefault();closeSettings()">
  <div class="dh"><h3>Einstellungen</h3></div>
@@ -215,7 +216,8 @@ function showDone(w){showMsg("Geschrieben in "+(S.settings.output_dir||"den Ausg
 function renderFoot(){const busy=S.items.filter(isBusy).length,songs=S.mode=="onesong"?(S.items.length?1:0):S.items.reduce((a,i)=>a+i.songs.length,0);
  const hints=S.mode=="onesong"?((S.combined&&S.combined.warn||[]).length?1:0):S.items.reduce((a,i)=>a+i.songs.filter(s=>(s.warn||[]).length).length,0);
  $("sum").textContent=!S.mode?"":!S.items.length?"Noch keine Dateien":`${S.items.length} ${S.items.length==1?"Datei":"Dateien"} · ${songs} ${songs==1?"Song":"Songs"} · ${hints} mit Hinweis`+(busy?` · ${busy} in Arbeit …`:"");
- const sb=$("startbtn");sb.disabled=!S.items.length||busy>0;sb.title=busy?"Warte, bis alle Dateien analysiert sind":""}
+ const sb=$("startbtn");sb.disabled=!S.items.length||busy>0;sb.title=busy?"Warte, bis alle Dateien analysiert sind":"";
+ const ob=$("openoutbtn");ob.disabled=!S.settings.output_dir;ob.title=S.settings.output_dir?"Öffnet "+S.settings.output_dir+" im Explorer":"Kein Ausgabeordner gesetzt (Einstellungen)"}
 function renderTools(){const t=S.tools,all=[["Tesseract",t.tesseract],["Ghostscript",t.ghostscript],["Claude",t.claude],["pypdf",t.pypdf]];
  const miss=all.filter(x=>!x[1]).map(x=>x[0]),tip=all.map(([n,o])=>`${n}: ${o?"ok":"fehlt"}`).join("\n")+"\nBibliothek: "+S.lib_source;
  $("tools").innerHTML=miss.length?`<span class="pill warn" title="${esc(tip)}">⚠ fehlt: ${esc(miss.join(", "))}</span>`:`<span class="pill ok" title="${esc(tip)}">Werkzeuge ok</span>`}
@@ -326,6 +328,7 @@ async function mv(id,d){await api("/api/move","POST",{id,dir:d});poll()}
 async function copyFirst(f){const first=S.items.flatMap(i=>i.songs)[0];if(first&&first[f]){await api("/api/apply_all","POST",{field:f,value:first[f]});poll()}}
 async function runOpts(){await api("/api/run/options","POST",{mode:S.mode,merge_name:$("mname").value});S.merge_name=$("mname").value;if(S.combined)renderResFile()}
 async function startRun(){showMsg("Läuft …","info");try{const r=await api("/api/run/start","POST");showDone(r.written)}catch(e){showMsg("Fehler: "+e.message,"err")}}
+async function openOutput(){try{await api("/api/open_output","POST")}catch(e){showMsg("Fehler: "+e.message,"err")}}
 async function resetRun(){if(!confirm("Alle Dateien aus diesem Lauf verwerfen und neu beginnen?"))return;await api("/api/run/reset","POST");showMsg("");ver=-1;poll()}
 async function up(files){if(!S||!S.mode){alert("Bitte zuerst oben den Fall wählen.");return}
  if(S.mode=="multi"&&(files.length>1||S.items.length)){alert("In diesem Fall geht genau eine PDF.");return}
@@ -343,11 +346,22 @@ function renderCtx(){const d=$("ctxd");if(d.contains(document.activeElement))ret
  $("c-note").value=c.note||"";$("c-toc").value=c.toc||"";$("c-off").value=c.offset||0}
 let nameTouched=false;
 function syncName(){if(!S||S.mode!="onesong"||nameTouched)return;
- const t=(S.combined&&S.combined.title)||(S.items[0]&&S.items[0].songs[0]&&S.items[0].songs[0].title)||"";const m=$("mname");
+ const t=safeName((S.combined&&S.combined.title)||(S.items[0]&&S.items[0].songs[0]&&S.items[0].songs[0].title)||"",true);const m=$("mname");
  if(m.value!==t){m.value=t;api("/api/run/options","POST",{mode:S.mode,merge_name:t})}}
 async function refreshCombined(){if(S&&S.mode=="onesong"&&!resSaving){S.combined=await api("/api/combined");renderResult();syncName()}}
 let resSaving=0;
-function renderResFile(){const c=S.combined,fname=($("mname").value||c.title||"").trim();
+// Gleiche Regeln wie safe_name() in app.py: gültiger Windows-Dateiname ohne Endung
+const WIN_RESERVED=new Set(["CON","PRN","AUX","NUL","CONIN$","CONOUT$",...["COM","LPT"].flatMap(p=>[..."123456789¹²³"].map(c=>p+c))]);
+function safeName(s,keepEmpty){s=String(s||"")
+ .replace(/[\x00-\x1f\x7f]+/g," ").replace(/"([^"]*)"/g,"„$1“").replace(/"/g,"'")
+ .replace(/\s*:\s*/g," - ").replace(/\s*[\/\\|]+\s*/g," - ").replace(/[<>?*]+/g,"")
+ .replace(/\s+/g," ").trim().replace(/(\s*-\s*){2,}/g," - ").replace(/^[\s-]+|[\s-]+$/g,"");
+ if(s.length>120)s=s.slice(0,120);s=s.replace(/[ .]+$/,"").replace(/^ +/,"");
+ if(!s)return keepEmpty?"":"song";
+ if(WIN_RESERVED.has(s.split(".")[0].trim().toUpperCase()))s="_"+s;
+ if(S&&S.settings&&S.settings.filename_underscores)s=s.replace(/\s+/g,"_");
+ return s}
+function renderResFile(){const c=S.combined,fname=safeName($("mname").value||c.title||"");
  $("resfile").textContent=fname+".pdf · "+(S.settings.embed_single?"Metadaten in der PDF, keine CSV":"PDF + CSV")}
 function renderResHint(){$("resedit").innerHTML=S.combined.edited
  ?`<span style="color:#b45309">Manuell angepasst. Änderungen in den Dateitabellen wirken hier nicht mehr.</span> <button onclick="resetCombined()">Aus den Dateien neu übernehmen</button>`
