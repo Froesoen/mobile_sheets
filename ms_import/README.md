@@ -146,8 +146,8 @@ Die Profile liegen in `ms_import/profiles.json`. Diese Datei ist lokal und nicht
 
 ```json
 {
-  "DHBW": {"collections": ["Sinfonieorchester"], "customgroups": ["DHBW"], "sourcetypes": ["Einzelstimme"]},
-  "Bläserkreis": {"collections": ["Bläserkreis"], "customgroups": ["Blech"]}
+  "Orchester": {"collections": ["Orchester"], "sourcetypes": ["Einzelstimme"]},
+  "Posaunenchor": {"collections": ["Posaunenchor"], "customgroups": ["Blech"]}
 }
 ```
 
@@ -637,7 +637,7 @@ Schlägt der Modus fehl (kein Heft, nicht erreichbar, kein Titel im Text), läuf
 | Patch 2 | Ordner- und Dateidialog, gemeinsame Zusatzinfos, Fortschrittsanzeige, Option „Leerzeichen ersetzen“, Tesseract-Prüfung auch ohne `PATH`. |
 | Patch 3 | Titel aus Dateiname und Schriftgröße, Metadaten in Einzel-PDFs, Übersicht aller Stücke, Spalte Setlisten nach Künstler. |
 | Patch 4 | `pypdf`-Anzeige, Prüfung der geschriebenen Metadaten, sichtbare Warnungen, Start-Knopf „Start“, `check_meta.py`. |
-| Patch 5 | Letzte Datenbank merken, Profile „DHBW“ und „Bläserkreis“, Feld Typen (`sourcetypes`), OCR-Version als Ausgabe, Komponist aus der Position unter dem Titel. |
+| Patch 5 | Letzte Datenbank merken, Beispielprofile, Feld Typen (`sourcetypes`), OCR-Version als Ausgabe, Komponist aus der Position unter dem Titel. |
 | Patch 6 | „Für alle“ nach unten, Modus „Ein Song aus PDFs“ (heute „Ein Song aus mehreren PDFs“), Arrangeur-Prüfung gegen den OCR-Text. |
 | Patch 7 | Dateiname aus dem ersten Song, Ergebnis-Zeile, Lauf-Einstellungen oberhalb von Start, diese Dokumentation. |
 | Dezember 2026 | BlechWiki-Anbindung (`blechwiki.py`): Besetzung, Heft-Nr., fehlende Komponisten. Einstellung `use_blechwiki`. Modus „ganzes Heft“ (`heft_songs`). Unterprozesse ohne Konsolenfenster. |

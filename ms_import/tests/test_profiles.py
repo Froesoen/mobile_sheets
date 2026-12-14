@@ -15,7 +15,7 @@ class Profiles(unittest.TestCase):
                       app.STATE["combined_edit"], app.LIB)
         app.PROFILES_FILE = self.tmp / "profiles.json"
         app.PROFILES_DEFAULT = self.tmp / "profiles.default.json"
-        app.PROFILES_DEFAULT.write_text('{"DHBW": {"collections": ["Sinfonieorchester"], "xyz": ["weg"]}}', encoding="utf-8")
+        app.PROFILES_DEFAULT.write_text('{"Orchester": {"collections": ["Sinfonieorchester"], "xyz": ["weg"]}}', encoding="utf-8")
         app.LIB = dbread.empty_library()
         app.STATE.update(items=[{"id": "a", "name": "a.pdf", "songs": [app.new_song(title="Choral", pages="1", collections="Alt")]}],
                          profile="", combined_edit=None)
@@ -26,15 +26,15 @@ class Profiles(unittest.TestCase):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def test_default_copied_and_cleaned(self):
-        self.assertEqual(app.load_profiles(), {"DHBW": {"collections": ["Sinfonieorchester"]}})
+        self.assertEqual(app.load_profiles(), {"Orchester": {"collections": ["Sinfonieorchester"]}})
         self.assertTrue(app.PROFILES_FILE.exists())
 
     def test_save_rename_delete(self):
         app.load_profiles()
-        app.STATE["profile"] = "DHBW"
+        app.STATE["profile"] = "Orchester"
         out = app.put_profiles({"profiles": {" Hochschule ": {"collections": ["Sinfonieorchester", "sinfonieorchester", " "]},
                                              "Bläserkreis": {"customgroups": "Blech|Bläser"}},
-                                "renamed": {"DHBW": "Hochschule"}})
+                                "renamed": {"Orchester": "Hochschule"}})
         self.assertEqual(out, {"Hochschule": {"collections": ["Sinfonieorchester"]},
                                "Bläserkreis": {"customgroups": ["Blech", "Bläser"]}})
         self.assertEqual(app.load_profiles(), out)
@@ -50,7 +50,7 @@ class Profiles(unittest.TestCase):
 
     def test_run_profile_applies_and_tags(self):
         app.load_profiles()
-        app.run_profile({"name": "DHBW"})
+        app.run_profile({"name": "Orchester"})
         s = app.STATE["items"][0]["songs"][0]
         self.assertEqual(s["collections"], "Alt|Sinfonieorchester")  # ergaenzt, ueberschreibt nichts
         self.assertIn("PR", [c for c, _ in s["src"]["collections"][app.vkey("collections", "Sinfonieorchester")]])
