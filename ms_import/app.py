@@ -13,9 +13,14 @@ from fastapi.responses import FileResponse
 
 import blechwiki
 import dbread
+import paths
+import tools
+from tools import NO_WINDOW, console_python
 
-BASE = Path(__file__).parent
-WORK = BASE / "work"
+BASE = paths.BASE  # Programmordner, nur lesen
+paths.ensure_dirs()
+MIGRATED = paths.migrate_legacy()  # Einstellungen/Profile aus dem frueheren Ort im Programmordner
+CONFIG, WORK = paths.CONFIG, paths.WORK
 UPLOADS, OCRDIR, DBDIR = WORK / "uploads", WORK / "ocr", WORK / "db"
 for d in (UPLOADS, OCRDIR, DBDIR):
     d.mkdir(parents=True, exist_ok=True)
@@ -34,18 +39,6 @@ DEFAULTS = {
     "embed_single": True, "pdf_meta_xmp": True, "pdf_multi_sep": ", ",
     "ocr_output": True, "last_db": "", "use_blechwiki": True,
 }
-
-# Unterprozesse ohne Konsolenfenster. Ohne das oeffnet unter pythonw (launcher.pyw) jeder
-# Konsolenprozess ein eigenes Fenster, bei OCR viele (Tesseract, Ghostscript pro Seite).
-NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-
-
-def console_python():
-    # python.exe neben pythonw.exe: dessen Kindprozesse erben die versteckte Konsole
-    exe = Path(sys.executable)
-    cand = exe.with_name("python.exe")
-    return str(cand if cand.exists() else exe)
-
 
 LOCK = threading.RLock()
 POOL = ThreadPoolExecutor(max_workers=2)
@@ -72,14 +65,14 @@ def load_json(p, default):
         return default
 
 
-SETTINGS = {**DEFAULTS, **load_json(BASE / "settings.json", {})}
+SETTINGS = {**DEFAULTS, **load_json(CONFIG / "settings.json", {})}
 if not SETTINGS["localstate_dir"]:
     SETTINGS["localstate_dir"] = dbread.default_localstate()
 
 
 # Profile: Feld -> Liste von Werten. Die Nutzerdatei profiles.json ist lokal (nicht im Git);
 # fehlt sie, wird sie aus der mitgelieferten profiles.default.json angelegt.
-PROFILES_FILE = BASE / "profiles.json"
+PROFILES_FILE = CONFIG / "profiles.json"
 PROFILES_DEFAULT = BASE / "profiles.default.json"
 
 
@@ -112,7 +105,7 @@ def save_profiles(profiles):
 
 
 def save_settings():
-    (BASE / "settings.json").write_text(json.dumps(SETTINGS, indent=2, ensure_ascii=False), encoding="utf-8")
+    (CONFIG / "settings.json").write_text(json.dumps(SETTINGS, indent=2, ensure_ascii=False), encoding="utf-8")
 
 
 def bump(lib=False):
@@ -346,13 +339,15 @@ def pdf_texts(path):
 
 
 def run_ocr(src, dst, cfg):
-    cmd = [console_python(), "-m", "ocrmypdf", "-l", cfg["ocr_lang"],
+    base = tools.ocrmypdf_cmd()
+    if not base:
+        raise RuntimeError("OCRmyPDF ist nicht installiert")
+    cmd = [*base, "-l", cfg["ocr_lang"],
            "--tesseract-pagesegmode", str(cfg["ocr_psm"]), "--force-ocr"]
     if cfg["ocr_pages"]:
         cmd += ["--pages", cfg["ocr_pages"]]
     cmd += [str(src), str(dst)]
-    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                       creationflags=NO_WINDOW)
+    r = tools.run(cmd)
     if r.returncode != 0:
         raise RuntimeError((r.stderr or r.stdout).strip()[-400:])
 
@@ -651,7 +646,7 @@ def extract_json(txt):
 
 
 def ai_extract(item, texts, mode):
-    cmd = shutil.which(SETTINGS["claude_cmd"])
+    cmd = tools.find(SETTINGS["claude_cmd"])
     if not cmd:
         return None
     pages = "\n".join(f"--- Seite {i + 1} ---\n{t[:1500]}" for i, t in enumerate(texts))[:60000]
@@ -1255,12 +1250,7 @@ def state():
                 "items": [{**public_item(i), "out": "csv" if STATE["merge"] else output_mode(i)} for i in STATE["items"]],
                 "settings": SETTINGS, "lib_msg": LIB["msg"], "lib_source": LIB["source"], "ctx": STATE["ctx"],
                 "combined": combined_song() if STATE.get("mode") == "onesong" and STATE["items"] else None,
-                "tools": {"claude": bool(shutil.which(SETTINGS["claude_cmd"])),
-                          "pypdf": __import__("importlib.util").util.find_spec("pypdf") is not None,
-                          "tesseract": bool(shutil.which("tesseract")) or any(os.path.exists(p) for p in (
-                              r"C:\Program Files\Tesseract-OCR\tesseract.exe",
-                              r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe")),
-                          "ghostscript": bool(shutil.which("gswin64c") or shutil.which("gs"))},
+                "tools": tools.status(SETTINGS["claude_cmd"]),
                 "profiles": load_profiles(), "fields": LIST_FIELDS})
 
 

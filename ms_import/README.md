@@ -6,7 +6,7 @@ Dieses Dokument hat zwei Zielgruppen:
 - **Nutzer:** Kapitel 1 bis 8 (Installation, Bedienung, Ausgabe, Fehlersuche).
 - **Entwickler und KI-Agenten:** Kapitel 9 bis 16 (Architektur, Datenmodell, API, Erkennungslogik, Entscheidungen mit Begründung, Regeln für Änderungen, Grenzen, Historie).
 
-Stand der Doku: nach Patch 7 (Dezember 2026). Das Zielbild mit Anforderungen und offenen Fragen steht in `docs/ZIELBILD.md`.
+Stand der Doku: Dezember 2026, mit Installer. Das Zielbild mit Anforderungen und offenen Fragen steht in `docs/ZIELBILD.md`.
 
 ---
 
@@ -56,25 +56,54 @@ Stand der Doku: nach Patch 7 (Dezember 2026). Das Zielbild mit Anforderungen und
 
 ## 2. Installation und Start
 
-### Voraussetzungen
+### 2.1 Mit Installer (empfohlen für die Weitergabe)
+
+Der Installer `MobileSheets-Import-<Version>-windows-x64.exe` bringt alles mit: Python, Tesseract mit den Sprachen Deutsch, Englisch, Latein, Französisch, Spanisch und Italienisch, OCRmyPDF und PyMuPDF. Es muss nichts weiter installiert werden, auch kein Ghostscript.
+
+1. Installer starten. Er braucht Administratorrechte und installiert nach `C:\Program Files\MobileSheets-Import`.
+2. Windows SmartScreen meldet „Der Computer wurde durch Windows geschützt“, weil der Installer nicht signiert ist. Weiter über „Weitere Informationen“ und dann „Trotzdem ausführen“.
+3. Start über das Startmenü oder das Desktop-Symbol „MobileSheets-Import“.
+4. Beim ersten Start öffnen sich die Einstellungen. Dort den Ausgabeordner wählen. Die MobileSheets-Datenbank findet das Programm selbst, wenn MobileSheets aus dem Microsoft Store installiert ist.
+5. **Update:** den neuen Installer einfach ausführen. Er beendet ein laufendes Programm und ersetzt die alte Version. Einstellungen und Profile bleiben erhalten.
+6. **Deinstallation:** über „Apps“ in den Windows-Einstellungen. Einstellungen und Arbeitsdateien im Benutzerprofil bleiben liegen (siehe Ablageorte).
+
+Die KI-Vorschläge brauchen zusätzlich Claude Code (`claude`) mit eigener Anmeldung. Ohne Claude arbeitet das Programm mit den übrigen Quellen (Dateiname, PDF-Text, OCR, BlechWiki).
+
+**Lizenz:** Das Programm steht unter Apache 2.0. Das Paket enthält PyMuPDF (AGPL 3.0) und wird deshalb als Ganzes unter den Bedingungen der AGPL weitergegeben. Der Quelltext liegt im Installationsordner unter `programm`. Details stehen in `LIZENZHINWEIS.txt` und `DRITTANBIETER.txt` im Installationsordner.
+
+### 2.2 Installer bauen
+
+Den Installer baut GitHub Actions (`.github/workflows/paket.yml`) bei jedem Pull Request und bei jedem Tag `v*`:
+
+1. `pixi install --locked` richtet die Umgebung aus `pixi.toml` und `pixi.lock` ein (alles aus conda-forge).
+2. `deploy/bauen.py` kopiert die Umgebung nach `dist/MobileSheets-Import/umgebung`, kürzt die Tesseract-Sprachen, schreibt `DRITTANBIETER.txt` und `LIZENZHINWEIS.txt` und legt den Quelltext nach `programm`.
+3. Inno Setup (`deploy/ms_import.iss`) baut den Installer.
+4. Der Workflow installiert ihn still, prüft ein Update über ein laufendes Programm und führt `deploy/pruefen.py` mit dem Python des Pakets ohne System-`PATH` aus (Werkzeuge, OCR eines erzeugten Scans, Start von `launcher.pyw --ohne-fenster`).
+5. Der Installer liegt danach 14 Tage als Artefakt am Workflow-Lauf. Bei einem Tag `vX.Y.Z` hängt der Workflow ihn an das GitHub-Release.
+
+Ein Release legt man auf GitHub unter „Releases“ → „Draft a new release“ mit einem neuen Tag `vX.Y.Z` an. Für die Entwicklung mit Pixi: `pixi run start` startet das Programm, `pixi run test` die Tests.
+
+### 2.3 Ohne Installer (aus dem Repository)
+
+#### Voraussetzungen
 
 | Komponente | Zweck | Hinweis |
 |---|---|---|
 | Python 3 | Laufzeit | |
 | Tesseract mit Sprache `deu` | OCR | Windows-Installer der UB Mannheim. Für Latein, Französisch, Spanisch die passenden Sprachpakete. Ordner (`C:\Program Files\Tesseract-OCR`) in den `PATH` aufnehmen. Das Tool erkennt den Standardordner auch ohne `PATH`. |
-| Ghostscript | von OCRmyPDF benötigt | |
+| Ghostscript | nur für OCRmyPDF vor Version 17 | Ab OCRmyPDF 17 nicht mehr nötig, die Statuszeile zeigt es dann nicht an. |
 | Claude Code (`claude`) | optionale KI | Muss im `PATH` liegen, Anmeldung per Abo. |
 
 Die Python-Pakete stehen in `ms_import/requirements.txt`: `fastapi`, `uvicorn`, `python-multipart`, `pymupdf`, `ocrmypdf`, `pypdf`. Der Start installiert fehlende Pakete automatisch.
 
-### Start
+#### Start
 
 1. **Einmalig:** Verknüpfungen anlegen mit `pythonw ms_import\launcher.pyw --verknuepfung`. Danach gibt es „MobileSheets-Import“ auf dem Desktop und im Startmenü.
 2. **Starten:** Verknüpfung öffnen (alternativ Doppelklick auf `launcher.pyw` oder `start.bat`). Das Programm öffnet ein eigenes Fenster ohne Tabs und Adresszeile. Eine Konsole bleibt nicht offen.
 3. **Beenden:** Fenster schließen. Der Hintergrunddienst endet mit dem letzten Fenster.
 4. Ein zweiter Start, während das Programm läuft, öffnet nur ein weiteres Fenster.
-5. **Fehlersuche:** `start_konsole.bat` startet wie früher mit sichtbarer Konsole und normalem Browser. Meldungen des normalen Starts stehen in `work/server.log`.
-6. Die Statuszeile oben zeigt, welche Werkzeuge gefunden wurden (Tesseract, Ghostscript, Claude, pypdf) und woher die Bibliothek stammt (`db`, `csv`, `none`).
+5. **Fehlersuche:** `start_konsole.bat` startet wie früher mit sichtbarer Konsole und normalem Browser. Meldungen des normalen Starts stehen in `server.log` im Arbeitsordner (siehe Ablageorte).
+6. Die Statuszeile oben zeigt, welche Werkzeuge gefunden wurden (Tesseract, OCRmyPDF, Claude, pypdf, bei älterem OCRmyPDF auch Ghostscript) und woher die Bibliothek stammt (`db`, `csv`, `none`).
 7. Unter **Einstellungen** den Ausgabeordner wählen (Knopf „Wählen…“ öffnet einen Windows-Dialog auf dem Rechner).
 
 > **Wichtig:** Der Ausgabeordner sollte keine Leerzeichen im Pfad haben. Mit Leerzeichen fand MobileSheets die importierte PDF nicht. Die Option „Leerzeichen in Dateinamen durch _ ersetzen“ betrifft nur Dateinamen, nicht den Ordnerpfad.
@@ -98,13 +127,36 @@ mobile_sheets/
     ├── tests/              Grundtests (unittest)
     ├── static/index.html   gesamte Oberfläche (HTML, CSS, JavaScript)
     ├── static/icon.*       Programmsymbol (Fenster, Verknüpfung)
-    ├── settings.json       entsteht beim Speichern der Einstellungen (nicht im Git)
-    └── work/               entsteht beim Betrieb (nicht im Git)
-        ├── uploads/        hochgeladene PDFs
-        ├── ocr/            OCR-Versionen
-        ├── db/             Kopie der MobileSheets-Datenbank (lib.db)
-        ├── browser-profile/ eigenes Browserprofil des App-Fensters
-        └── server.log      Meldungen des Starts ohne Konsole
+    ├── paths.py            Ablageorte für Einstellungen und Arbeitsdateien
+    └── tools.py            Suche und Aufruf externer Werkzeuge (Tesseract, OCRmyPDF, Claude)
+pixi.toml, pixi.lock        Umgebung für Installer und Entwicklung (conda-forge)
+deploy/
+    ├── bauen.py            Installationspaket aus der Pixi-Umgebung bauen
+    ├── ms_import.iss       Inno-Setup-Skript für den Windows-Installer
+    └── pruefen.py          Prüfung des gebauten bzw. installierten Pakets
+```
+
+### Ablageorte
+
+Der Programmordner wird nur gelesen. So läuft das Programm auch aus einem schreibgeschützten Installationsordner. Veränderliche Dateien liegen im Benutzerprofil:
+
+| Was | Windows | sonst |
+|---|---|---|
+| Einstellungen (`settings.json`, `profiles.json`) | `%APPDATA%\MobileSheets-Import` | `~/.config/ms_import` |
+| Arbeitsdateien (siehe unten) | `%LOCALAPPDATA%\MobileSheets-Import` | `~/.local/state/ms_import` |
+
+Die Umgebungsvariablen `MS_IMPORT_CONFIG` und `MS_IMPORT_WORK` legen andere Orte fest (Tests, Fehlersuche). Liegen aus früheren Versionen `settings.json`, `profiles.json` oder `work/blechwiki_cache.json` noch im Programmordner, übernimmt der erste Start sie einmalig. Die alten Dateien bleiben liegen und werden danach nicht mehr gelesen.
+
+Arbeitsordner:
+
+```
+MobileSheets-Import/
+├── uploads/            hochgeladene PDFs
+├── ocr/                OCR-Versionen
+├── db/                 Kopie der MobileSheets-Datenbank (lib.db)
+├── browser-profile/    eigenes Browserprofil des App-Fensters
+├── blechwiki_cache.json
+└── server.log          Meldungen des Starts ohne Konsole
 ```
 
 ---
@@ -142,7 +194,7 @@ Ein Profil ist eine Zuordnung Feld → Liste von Werten, z. B. für ein Ensemble
 - **Nachträglich:** unten „Profil: … Auf alle anwenden“.
 - Ergänzte Werte tragen die Herkunft **PR** (Profil).
 
-Die Profile liegen in `ms_import/profiles.json`. Diese Datei ist lokal und nicht im Git, damit ein `git pull` sie nicht überschreibt. Fehlt sie, legt das Werkzeug sie aus der mitgelieferten `profiles.default.json` an:
+Die Profile liegen in `profiles.json` im Einstellungsordner (siehe Ablageorte). Diese Datei ist lokal und nicht im Git, damit ein `git pull` sie nicht überschreibt. Fehlt sie, legt das Werkzeug sie aus der mitgelieferten `profiles.default.json` an:
 
 ```json
 {
@@ -241,7 +293,7 @@ Regeln:
 
 ## 7. Einstellungen
 
-Gespeichert in `ms_import/settings.json`, änderbar in der Oberfläche. Fehlende Schlüssel erhalten die Standardwerte aus `DEFAULTS` in `app.py`.
+Gespeichert in `settings.json` im Einstellungsordner (siehe Ablageorte), änderbar in der Oberfläche. Fehlende Schlüssel erhalten die Standardwerte aus `DEFAULTS` in `app.py`.
 
 | Schlüssel | Standard | Bedeutung |
 |---|---|---|
@@ -272,7 +324,7 @@ Hinweis zu `ocr_output`: `--force-ocr` rastert die Seiten neu. Größe und Bildq
 
 | Symptom | Ursache und Abhilfe |
 |---|---|
-| Fenster öffnet sich nicht | `work/server.log` lesen. Zur Fehlersuche `start_konsole.bat` verwenden. |
+| Fenster öffnet sich nicht | `server.log` im Arbeitsordner lesen. Zur Fehlersuche `start_konsole.bat` verwenden. |
 | Programm läuft nach dem Schließen weiter | Läuft noch ein App-Fenster (auch minimiert)? Ohne erkennbaren Browserprozess endet der Dienst nach 10 Minuten ohne Anfrage. |
 | „Tesseract: fehlt“ | Nicht installiert oder nicht im `PATH`. `tesseract --version` und `tesseract --list-langs` prüfen. `deu.traineddata` muss vorhanden sein. |
 | „pypdf: fehlt“ | `pip install pypdf` oder `start.bat` verwenden. Ohne `pypdf` fällt das Einbetten auf PDF + CSV zurück (Meldung unter dem Start-Knopf). |
@@ -303,14 +355,14 @@ FastAPI-Server (app.py, uvicorn, 127.0.0.1:8765)
    │     └── claude -p → Unterprozess (optional)
    ├── pypdf          → Schreiben der PDF-Metadaten
    ├── dbread.py      → SQLite-Kopie lesen (Listen, Titelindex)
-   ├── blechwiki.py   → BlechWiki abfragen (urllib, Zwischenspeicher work/blechwiki_cache.json)
+   ├── blechwiki.py   → BlechWiki abfragen (urllib, Zwischenspeicher blechwiki_cache.json im Arbeitsordner)
    └── Ausgabeordner  → PDF, CSV
 ```
 
 ### 9.2 Ablauf pro PDF (`process`)
 
-1. Upload speichert die Datei in `work/uploads/<id>_<name>`. Der Eintrag (`item`) erhält die Seitenzahl und den Status `wartet`.
-2. `process` extrahiert den Text mit PyMuPDF. Ist der Text sehr kurz (unter 40 Zeichen pro Seite im Mittel) und `ocr_mode` ist `auto`, läuft OCR. Das Ergebnis liegt in `work/ocr/<id>.pdf`, `item["textpdf"]` zeigt darauf, und der Text wird aus der OCR-Version neu gelesen. Schlägt OCR fehl, bleibt der Originaltext und `item["ocr"]` enthält die Meldung.
+1. Upload speichert die Datei in `uploads/<id>_<name>` (Arbeitsordner). Der Eintrag (`item`) erhält die Seitenzahl und den Status `wartet`.
+2. `process` extrahiert den Text mit PyMuPDF. Ist der Text sehr kurz (unter 40 Zeichen pro Seite im Mittel) und `ocr_mode` ist `auto`, läuft OCR. Das Ergebnis liegt in `ocr/<id>.pdf`, `item["textpdf"]` zeigt darauf, und der Text wird aus der OCR-Version neu gelesen. Schlägt OCR fehl, bleibt der Originaltext und `item["ocr"]` enthält die Meldung.
 3. `analyze` bestimmt die Songs: zuerst KI (`ai_extract`), bei Fehler oder Abwesenheit die Heuristik. Danach folgen die Arrangeur-Prüfung, `collapse_single` (in allen Fällen außer `multi`) und `check_song` für Namen, Duplikate und Hinweise.
 4. Der Status wird `bereit` oder `fehler`. Jede Änderung ruft `bump()` auf. Die Oberfläche merkt die erhöhte Versionsnummer beim nächsten Poll und zeichnet neu.
 
@@ -521,7 +573,7 @@ BlechWiki (www.blechwiki.de) hat keine offizielle Schnittstelle. Genutzt werden 
 
 **Eigenheit von BlechWiki:** Jede Anfrage mit Umlaut oder ß endet mit Serverfehler 500, in jeder Kodierung. Gesucht wird deshalb mit der längsten umlautfreien Wortfolge (`search_term`), abgeglichen wird lokal. Detailseiten von Titeln oder Heften mit Umlaut in der Kennung sind nicht abrufbar; dann bleibt nur der jeweils andere Weg.
 
-**Netz:** Zeitlimit 8 s, Antworten 30 Tage im Zwischenspeicher `work/blechwiki_cache.json`. Nach einem Netzfehler wird 60 s lang nicht neu versucht. Fehler brechen die Analyse nie ab. Abschaltbar mit `use_blechwiki`.
+**Netz:** Zeitlimit 8 s, Antworten 30 Tage im Zwischenspeicher `blechwiki_cache.json` im Arbeitsordner. Nach einem Netzfehler wird 60 s lang nicht neu versucht. Fehler brechen die Analyse nie ab. Abschaltbar mit `use_blechwiki`.
 
 ### 12.10 Ganzes Heft (`heft_songs`, Fall `multi`, Songmodus `book`)
 
@@ -573,7 +625,7 @@ Schlägt der Modus fehl (kein Heft, nicht erreichbar, kein Titel im Text), läuf
 **Grundsätze**
 - Das Tool muss ohne KI, ohne Internet und ohne Datenbank funktionieren. Neue Funktionen brauchen einen Rückfall und dürfen den Lauf nie abbrechen.
 - Nie in die MobileSheets-Datenbank oder in den `LocalState`-Ordner schreiben. Nur Kopien lesen.
-- Originale (`work/uploads`) nicht verändern. Ausgaben nur in den Ausgabeordner und nur mit neuem Namen (`unique_stem`).
+- Originale (`uploads/` im Arbeitsordner) nicht verändern. Ausgaben nur in den Ausgabeordner und nur mit neuem Namen (`unique_stem`).
 - Nutzerdaten nie stillschweigend überschreiben: „Für alle“, Profile und Zusammenführen ergänzen nur.
 - Fehler sichtbar machen (Hinweis in der Oberfläche), nicht verschlucken.
 
@@ -647,3 +699,5 @@ Schlägt der Modus fehl (kein Heft, nicht erreichbar, kein Titel im Text), läuf
 | Dezember 2026 | Oberfläche nach vier Fällen: Fallwahl vor dem Hochladen, Songmodus pro PDF entfällt (`song_mode`), Fall `multi` mit genau einer PDF und Heft-Auswahl, eine Tabelle für einzelne PDFs und Sammel-PDF, Übersicht entfällt. Tests in `tests/test_cases.py`. |
 | Dezember 2026 | Optik: Schritte ① bis ④, Kernspalten mit Schalter „Alle Felder“, fixierte Datei- und Titelspalte, Hinweis-Abzeichen nach Art, gelbe unsichere Felder, feste Ausgabe-Leiste mit Zusammenfassung, Werkzeuge und Datenbank in der Kopfzeile. |
 | Dezember 2026 | Herkunft jedes Werts (`song["src"]`): farbiger Strich, Tooltip, ✓ bei zwei übereinstimmenden Quellen, Schalter „Herkunft anzeigen“. Tests in `tests/test_herkunft.py`. |
+| Dezember 2026 | Einstellungen und Arbeitsdateien im Benutzerprofil (`paths.py`, Übernahme vom alten Ort), Werkzeugsuche in der eigenen Umgebung (`tools.py`), Ghostscript nur noch für OCRmyPDF vor 17, Tests in GitHub Actions unter Windows und Linux. Vorbereitung für den Installer. |
+| Dezember 2026 | Windows-Installer: Pixi-Umgebung (`pixi.toml`), `deploy/bauen.py`, Inno Setup, Prüfung in GitHub Actions, Lizenzhinweis (AGPL wegen PyMuPDF). Erster Start öffnet die Einstellungen, wenn kein Ausgabeordner gesetzt ist. `launcher.pyw --ohne-fenster`. |

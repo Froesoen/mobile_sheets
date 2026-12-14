@@ -8,13 +8,18 @@
 
 Aufruf: Doppelklick auf launcher.pyw oder die Verknuepfung.
         pythonw launcher.pyw --verknuepfung   legt Verknuepfungen auf Desktop und im Startmenue an.
+        python launcher.pyw --ohne-fenster [--port N]   nur Server, Ende nach Leerlauf (Paketpruefung)
 """
-import importlib.util, json, msvcrt, os, socket, subprocess, sys, threading, time, urllib.request
+import importlib.util, json, os, socket, subprocess, sys, threading, time, urllib.request
 from pathlib import Path
 
 BASE = Path(__file__).resolve().parent
-WORK = BASE / "work"
-WORK.mkdir(exist_ok=True)
+sys.path.insert(0, str(BASE))
+import paths  # noqa: E402
+
+paths.ensure_dirs()
+WORK = paths.WORK  # Arbeitsdateien im Benutzerprofil, der Programmordner kann schreibgeschuetzt sein
+WORK.mkdir(parents=True, exist_ok=True)
 LOG = WORK / "server.log"
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 PORT = 8765
@@ -23,7 +28,7 @@ IDLE_EXIT = 600  # Rueckfall: Ende nach 10 min ohne Anfrage der Oberflaeche (Fen
 MODULES = {"fastapi": "fastapi", "uvicorn": "uvicorn", "multipart": "python-multipart",
            "pymupdf": "pymupdf", "ocrmypdf": "ocrmypdf", "pypdf": "pypdf"}
 
-# pythonw hat keine Konsole: Ausgaben (auch von uvicorn) landen in work/server.log
+# pythonw hat keine Konsole: Ausgaben (auch von uvicorn) landen in server.log im Arbeitsordner
 if sys.stdout is None or sys.stderr is None or "pythonw" in Path(sys.executable).name.lower():
     _log = open(LOG, "a", encoding="utf-8", buffering=1)
     sys.stdout = sys.stderr = _log
@@ -49,7 +54,9 @@ def console_python():
 
 
 def ensure_packages():
-    missing = [pkg for mod, pkg in MODULES.items() if importlib.util.find_spec(mod) is None]
+    # PyMuPDF heisst in aelteren Versionen (z. B. conda-forge) nur "fitz"
+    missing = [pkg for mod, pkg in MODULES.items() if importlib.util.find_spec(mod) is None
+               and not (mod == "pymupdf" and importlib.util.find_spec("fitz") is not None)]
     if not missing:
         return True
     print("Installiere fehlende Pakete:", missing)
@@ -122,7 +129,12 @@ class InstanceLock:
     def acquire(self):
         try:
             self.f.seek(0)
-            msvcrt.locking(self.f.fileno(), msvcrt.LK_NBLCK, 1)
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(self.f.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(self.f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
             return True
         except OSError:
             return False
@@ -144,22 +156,23 @@ def wait_for_running_instance():
             f"Details stehen in:\n{LOG}")
 
 
-def run():
+def run(window=True, wish=PORT):
+    """window=False: ohne App-Fenster, Ende nach Leerlauf (Pruefung des Installationspakets)."""
     lock = InstanceLock()
     if not lock.acquire():
         wait_for_running_instance()
         return
-    if ping(PORT):  # Server laeuft schon (z. B. ueber start_konsole.bat)
-        open_window(f"http://127.0.0.1:{PORT}/")
+    if ping(wish):  # Server laeuft schon (z. B. ueber start_konsole.bat)
+        if window:
+            open_window(f"http://127.0.0.1:{wish}/")
         return
     if not ensure_packages():
         return
-    port = PORT if port_free(PORT) else free_port()
+    port = wish if port_free(wish) else free_port()
     (WORK / "launcher.port").write_text(str(port))
 
     import uvicorn
     os.chdir(BASE)
-    sys.path.insert(0, str(BASE))
     import app as ms_app
 
     server = uvicorn.Server(uvicorn.Config(ms_app.app, host="127.0.0.1", port=port, log_level="warning"))
@@ -176,7 +189,7 @@ def run():
                 return
             time.sleep(0.1)
         opened = time.time()
-        proc = open_window(f"http://127.0.0.1:{port}/")
+        proc = open_window(f"http://127.0.0.1:{port}/") if window else None
         if proc is not None:
             proc.wait()
             if time.time() - opened > 5:  # Fenster wurde geschlossen
@@ -222,4 +235,6 @@ if __name__ == "__main__":
     if "--verknuepfung" in sys.argv:
         make_shortcuts()
     else:
-        run()
+        args = sys.argv[1:]
+        wish = int(args[args.index("--port") + 1]) if "--port" in args else PORT
+        run(window="--ohne-fenster" not in args, wish=wish)

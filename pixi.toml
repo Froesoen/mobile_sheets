@@ -1,0 +1,39 @@
+# Umgebung fuer Entwicklung und den Windows-Installer.
+# Alle Programme kommen aus conda-forge: Python, Tesseract (mit Sprachdaten),
+# OCRmyPDF (ab 17 ohne Ghostscript), PyMuPDF und die Python-Bibliotheken.
+#
+#   pixi run start    Programm starten (App-Fenster)
+#   pixi run test     Tests
+#
+# Den Installer baut GitHub Actions (.github/workflows/paket.yml) aus dieser Datei
+# und pixi.lock. linux-64 dient nur Tests und Entwicklung.
+
+[workspace]
+name = "ms_import"
+channels = ["conda-forge"]
+platforms = ["win-64", "linux-64"]
+
+[dependencies]
+python = "3.12.*"
+pip = "*"
+tk = "*"                   # Ordner- und Dateidialog
+tesseract = ">=5.5"
+ocrmypdf = "17.*"
+pypdfium2 = "*"            # Seitenbilder fuer OCRmyPDF (statt Ghostscript)
+pymupdf = "*"              # AGPL, Import als fitz (conda-forge-Version 1.24)
+pypdf = ">=4.0"
+fastapi = ">=0.110"
+uvicorn = ">=0.29"
+python-multipart = ">=0.0.9"
+
+[feature.test.dependencies]
+httpx = ">=0.27"
+
+[environments]
+test = ["test"]
+
+[tasks]
+start = { cmd = "python launcher.pyw", cwd = "ms_import" }
+
+[feature.test.tasks]
+test = { cmd = "python -m unittest discover tests", cwd = "ms_import" }

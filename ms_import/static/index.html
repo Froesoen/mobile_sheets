@@ -195,10 +195,14 @@ const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&g
 async function api(p,m="GET",b){const r=await fetch(p,{method:m,headers:{"Content-Type":"application/json"},body:b?JSON.stringify(b):undefined});
  if(!r.ok){let t=await r.text();try{t=JSON.parse(t).detail}catch(e){}throw new Error(t)}return r.json()}
 const $=id=>document.getElementById(id);
+let FIRST=true;// Erster Start ohne Ausgabeordner (frische Installation): Einstellungen gleich oeffnen
+function firstRun(){if(!FIRST)return;FIRST=false;if(S.settings.output_dir)return;openSettings();
+ $("sinfo").textContent="Willkommen! Bitte zuerst den Ausgabeordner wählen. Am besten ein Ordner ohne Leerzeichen im Pfad, aus dem du in MobileSheets importierst."}
 async function poll(){try{const s=await api("/api/state");S=s;renderResult();
  if(s.libver!==libver){libver=s.libver;LIB=await api("/api/lib")}
  if(s.ver!==ver){const a=document.activeElement;if(a&&a.closest&&a.closest("#items")&&["INPUT","TEXTAREA","SELECT"].includes(a.tagName)){pending=true}else{ver=s.ver;pending=false;render()}}
  else if(pending&&!(document.activeElement&&document.activeElement.closest("#items"))){ver=s.ver;pending=false;render()}
+ firstRun();
 }catch(e){}}
 setInterval(poll,1500);poll();
 const CASES=[["each","Einzelne PDFs","Mehrere PDFs, jede ist ein Song. Ausgabe: Metadaten in der PDF."],
@@ -218,7 +222,7 @@ function renderFoot(){const busy=S.items.filter(isBusy).length,songs=S.mode=="on
  $("sum").textContent=!S.mode?"":!S.items.length?"Noch keine Dateien":`${S.items.length} ${S.items.length==1?"Datei":"Dateien"} · ${songs} ${songs==1?"Song":"Songs"} · ${hints} mit Hinweis`+(busy?` · ${busy} in Arbeit …`:"");
  const sb=$("startbtn");sb.disabled=!S.items.length||busy>0;sb.title=busy?"Warte, bis alle Dateien analysiert sind":"";
  const ob=$("openoutbtn");ob.disabled=!S.settings.output_dir;ob.title=S.settings.output_dir?"Öffnet "+S.settings.output_dir+" im Explorer":"Kein Ausgabeordner gesetzt (Einstellungen)"}
-function renderTools(){const t=S.tools,all=[["Tesseract",t.tesseract],["Ghostscript",t.ghostscript],["Claude",t.claude],["pypdf",t.pypdf]];
+function renderTools(){const t=S.tools,all=[["Tesseract",t.tesseract],["OCRmyPDF",t.ocrmypdf],["Ghostscript",t.ghostscript],["Claude",t.claude],["pypdf",t.pypdf]].filter(x=>x[1]!==null&&x[1]!==undefined);
  const miss=all.filter(x=>!x[1]).map(x=>x[0]),tip=all.map(([n,o])=>`${n}: ${o?"ok":"fehlt"}`).join("\n")+"\nBibliothek: "+S.lib_source;
  $("tools").innerHTML=miss.length?`<span class="pill warn" title="${esc(tip)}">⚠ fehlt: ${esc(miss.join(", "))}</span>`:`<span class="pill ok" title="${esc(tip)}">Werkzeuge ok</span>`}
 function renderDb(){const d=S.db,sel=$("dbsel");

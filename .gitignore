@@ -3,3 +3,6 @@ settings.json
 __pycache__/
 *.pyc
 profiles.json
+_test/
+.pixi/
+dist/
