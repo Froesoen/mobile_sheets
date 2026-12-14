@@ -1,0 +1,81 @@
+name: Installer
+
+# Baut den Windows-Installer aus pixi.toml/pixi.lock, installiert ihn testweise
+# (auch als Update ueber ein laufendes Programm) und prueft ihn mit deploy/pruefen.py.
+# Bei einem Tag v* wird der Installer an das GitHub-Release gehaengt.
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  installer:
+    runs-on: windows-latest
+    env:
+      PYTHONUTF8: "1"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: prefix-dev/setup-pixi@v0.11.3
+        with:
+          pixi-version: v0.86.0
+          environments: default
+          locked: true
+          cache: true
+      - name: Version
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            V="${GITHUB_REF_NAME#v}"
+          else
+            V="0.0.0-${GITHUB_SHA::7}"
+          fi
+          echo "VERSION=$V" >> "$GITHUB_ENV"
+      - name: Paket bauen
+        run: pixi run -e default python deploy/bauen.py --umgebung .pixi/envs/default --version "$VERSION"
+      - name: Installer bauen (Inno Setup)
+        run: |
+          choco install innosetup -y --no-progress
+          "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" -DVersion="$VERSION" deploy/ms_import.iss
+      - name: Installer still installieren und pruefen
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem dist\MobileSheets-Import-*-windows-x64.exe | Select-Object -First 1
+          Write-Host "Installer: $($setup.Name) ($([math]::Round($setup.Length / 1MB)) MB)"
+          $args_ = '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/DIR=C:\MsImportTest'
+          Start-Process -Wait -FilePath $setup.FullName -ArgumentList $args_
+          # Update ueber ein laufendes Programm: muss es beenden und darf kein zweites Programm anlegen
+          $env:MS_IMPORT_CONFIG = "$env:RUNNER_TEMP\update-test\config"
+          $env:MS_IMPORT_WORK = "$env:RUNNER_TEMP\update-test\work"
+          $lauf = Start-Process -PassThru -FilePath C:\MsImportTest\umgebung\pythonw.exe -ArgumentList 'C:\MsImportTest\programm\launcher.pyw','--ohne-fenster','--port','8650'
+          Start-Sleep -Seconds 10
+          if ($lauf.HasExited) { throw "Programm lief fuer den Update-Test nicht" }
+          Start-Process -Wait -FilePath $setup.FullName -ArgumentList $args_
+          Remove-Item Env:MS_IMPORT_CONFIG, Env:MS_IMPORT_WORK
+          if (-not $lauf.HasExited) { throw "Update hat das laufende Programm nicht beendet" }
+          $eintraege = @(Get-ChildItem HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall,
+            HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall -ErrorAction SilentlyContinue |
+            Get-ItemProperty | Where-Object { $_.DisplayName -like 'MobileSheets-Import*' })
+          Write-Host "Installierte Eintraege: $($eintraege.Count)"
+          if ($eintraege.Count -ne 1) { throw "Erwartet genau eine Installation, gefunden $($eintraege.Count)" }
+          Set-Location $env:RUNNER_TEMP
+          $env:PATH = "C:\Windows\System32;C:\Windows"
+          & C:\MsImportTest\umgebung\python.exe "$env:GITHUB_WORKSPACE\deploy\pruefen.py"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MobileSheets-Import-${{ env.VERSION }}
+          path: dist/MobileSheets-Import-*-windows-x64.exe
+          retention-days: 14
+          if-no-files-found: error
+      - name: An Release anhaengen
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/MobileSheets-Import-*-windows-x64.exe

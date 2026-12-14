@@ -6,7 +6,7 @@ Dieses Dokument hat zwei Zielgruppen:
 - **Nutzer:** Kapitel 1 bis 8 (Installation, Bedienung, Ausgabe, Fehlersuche).
 - **Entwickler und KI-Agenten:** Kapitel 9 bis 16 (Architektur, Datenmodell, API, Erkennungslogik, Entscheidungen mit Begründung, Regeln für Änderungen, Grenzen, Historie).
 
-Stand der Doku: nach Patch 7 (Dezember 2026). Das Zielbild mit Anforderungen und offenen Fragen steht in `docs/ZIELBILD.md`.
+Stand der Doku: Dezember 2026, mit Installer. Das Zielbild mit Anforderungen und offenen Fragen steht in `docs/ZIELBILD.md`.
 
 ---
 
@@ -56,7 +56,36 @@ Stand der Doku: nach Patch 7 (Dezember 2026). Das Zielbild mit Anforderungen und
 
 ## 2. Installation und Start
 
-### Voraussetzungen
+### 2.1 Mit Installer (empfohlen für die Weitergabe)
+
+Der Installer `MobileSheets-Import-<Version>-windows-x64.exe` bringt alles mit: Python, Tesseract mit den Sprachen Deutsch, Englisch, Latein, Französisch, Spanisch und Italienisch, OCRmyPDF und PyMuPDF. Es muss nichts weiter installiert werden, auch kein Ghostscript.
+
+1. Installer starten. Er braucht Administratorrechte und installiert nach `C:\Program Files\MobileSheets-Import`.
+2. Windows SmartScreen meldet „Der Computer wurde durch Windows geschützt“, weil der Installer nicht signiert ist. Weiter über „Weitere Informationen“ und dann „Trotzdem ausführen“.
+3. Start über das Startmenü oder das Desktop-Symbol „MobileSheets-Import“.
+4. Beim ersten Start öffnen sich die Einstellungen. Dort den Ausgabeordner wählen. Die MobileSheets-Datenbank findet das Programm selbst, wenn MobileSheets aus dem Microsoft Store installiert ist.
+5. **Update:** den neuen Installer einfach ausführen. Er beendet ein laufendes Programm und ersetzt die alte Version. Einstellungen und Profile bleiben erhalten.
+6. **Deinstallation:** über „Apps“ in den Windows-Einstellungen. Einstellungen und Arbeitsdateien im Benutzerprofil bleiben liegen (siehe Ablageorte).
+
+Die KI-Vorschläge brauchen zusätzlich Claude Code (`claude`) mit eigener Anmeldung. Ohne Claude arbeitet das Programm mit den übrigen Quellen (Dateiname, PDF-Text, OCR, BlechWiki).
+
+**Lizenz:** Das Programm steht unter Apache 2.0. Das Paket enthält PyMuPDF (AGPL 3.0) und wird deshalb als Ganzes unter den Bedingungen der AGPL weitergegeben. Der Quelltext liegt im Installationsordner unter `programm`. Details stehen in `LIZENZHINWEIS.txt` und `DRITTANBIETER.txt` im Installationsordner.
+
+### 2.2 Installer bauen
+
+Den Installer baut GitHub Actions (`.github/workflows/paket.yml`) bei jedem Pull Request und bei jedem Tag `v*`:
+
+1. `pixi install --locked` richtet die Umgebung aus `pixi.toml` und `pixi.lock` ein (alles aus conda-forge).
+2. `deploy/bauen.py` kopiert die Umgebung nach `dist/MobileSheets-Import/umgebung`, kürzt die Tesseract-Sprachen, schreibt `DRITTANBIETER.txt` und `LIZENZHINWEIS.txt` und legt den Quelltext nach `programm`.
+3. Inno Setup (`deploy/ms_import.iss`) baut den Installer.
+4. Der Workflow installiert ihn still, prüft ein Update über ein laufendes Programm und führt `deploy/pruefen.py` mit dem Python des Pakets ohne System-`PATH` aus (Werkzeuge, OCR eines erzeugten Scans, Start von `launcher.pyw --ohne-fenster`).
+5. Der Installer liegt danach 14 Tage als Artefakt am Workflow-Lauf. Bei einem Tag `vX.Y.Z` hängt der Workflow ihn an das GitHub-Release.
+
+Ein Release legt man auf GitHub unter „Releases“ → „Draft a new release“ mit einem neuen Tag `vX.Y.Z` an. Für die Entwicklung mit Pixi: `pixi run start` startet das Programm, `pixi run test` die Tests.
+
+### 2.3 Ohne Installer (aus dem Repository)
+
+#### Voraussetzungen
 
 | Komponente | Zweck | Hinweis |
 |---|---|---|
@@ -67,7 +96,7 @@ Stand der Doku: nach Patch 7 (Dezember 2026). Das Zielbild mit Anforderungen und
 
 Die Python-Pakete stehen in `ms_import/requirements.txt`: `fastapi`, `uvicorn`, `python-multipart`, `pymupdf`, `ocrmypdf`, `pypdf`. Der Start installiert fehlende Pakete automatisch.
 
-### Start
+#### Start
 
 1. **Einmalig:** Verknüpfungen anlegen mit `pythonw ms_import\launcher.pyw --verknuepfung`. Danach gibt es „MobileSheets-Import“ auf dem Desktop und im Startmenü.
 2. **Starten:** Verknüpfung öffnen (alternativ Doppelklick auf `launcher.pyw` oder `start.bat`). Das Programm öffnet ein eigenes Fenster ohne Tabs und Adresszeile. Eine Konsole bleibt nicht offen.
@@ -100,6 +129,11 @@ mobile_sheets/
     ├── static/icon.*       Programmsymbol (Fenster, Verknüpfung)
     ├── paths.py            Ablageorte für Einstellungen und Arbeitsdateien
     └── tools.py            Suche und Aufruf externer Werkzeuge (Tesseract, OCRmyPDF, Claude)
+pixi.toml, pixi.lock        Umgebung für Installer und Entwicklung (conda-forge)
+deploy/
+    ├── bauen.py            Installationspaket aus der Pixi-Umgebung bauen
+    ├── ms_import.iss       Inno-Setup-Skript für den Windows-Installer
+    └── pruefen.py          Prüfung des gebauten bzw. installierten Pakets
 ```
 
 ### Ablageorte
@@ -666,3 +700,4 @@ Schlägt der Modus fehl (kein Heft, nicht erreichbar, kein Titel im Text), läuf
 | Dezember 2026 | Optik: Schritte ① bis ④, Kernspalten mit Schalter „Alle Felder“, fixierte Datei- und Titelspalte, Hinweis-Abzeichen nach Art, gelbe unsichere Felder, feste Ausgabe-Leiste mit Zusammenfassung, Werkzeuge und Datenbank in der Kopfzeile. |
 | Dezember 2026 | Herkunft jedes Werts (`song["src"]`): farbiger Strich, Tooltip, ✓ bei zwei übereinstimmenden Quellen, Schalter „Herkunft anzeigen“. Tests in `tests/test_herkunft.py`. |
 | Dezember 2026 | Einstellungen und Arbeitsdateien im Benutzerprofil (`paths.py`, Übernahme vom alten Ort), Werkzeugsuche in der eigenen Umgebung (`tools.py`), Ghostscript nur noch für OCRmyPDF vor 17, Tests in GitHub Actions unter Windows und Linux. Vorbereitung für den Installer. |
+| Dezember 2026 | Windows-Installer: Pixi-Umgebung (`pixi.toml`), `deploy/bauen.py`, Inno Setup, Prüfung in GitHub Actions, Lizenzhinweis (AGPL wegen PyMuPDF). Erster Start öffnet die Einstellungen, wenn kein Ausgabeordner gesetzt ist. `launcher.pyw --ohne-fenster`. |
