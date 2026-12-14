@@ -218,7 +218,7 @@ function renderFoot(){const busy=S.items.filter(isBusy).length,songs=S.mode=="on
  $("sum").textContent=!S.mode?"":!S.items.length?"Noch keine Dateien":`${S.items.length} ${S.items.length==1?"Datei":"Dateien"} · ${songs} ${songs==1?"Song":"Songs"} · ${hints} mit Hinweis`+(busy?` · ${busy} in Arbeit …`:"");
  const sb=$("startbtn");sb.disabled=!S.items.length||busy>0;sb.title=busy?"Warte, bis alle Dateien analysiert sind":"";
  const ob=$("openoutbtn");ob.disabled=!S.settings.output_dir;ob.title=S.settings.output_dir?"Öffnet "+S.settings.output_dir+" im Explorer":"Kein Ausgabeordner gesetzt (Einstellungen)"}
-function renderTools(){const t=S.tools,all=[["Tesseract",t.tesseract],["Ghostscript",t.ghostscript],["Claude",t.claude],["pypdf",t.pypdf]];
+function renderTools(){const t=S.tools,all=[["Tesseract",t.tesseract],["OCRmyPDF",t.ocrmypdf],["Ghostscript",t.ghostscript],["Claude",t.claude],["pypdf",t.pypdf]].filter(x=>x[1]!==null&&x[1]!==undefined);
  const miss=all.filter(x=>!x[1]).map(x=>x[0]),tip=all.map(([n,o])=>`${n}: ${o?"ok":"fehlt"}`).join("\n")+"\nBibliothek: "+S.lib_source;
  $("tools").innerHTML=miss.length?`<span class="pill warn" title="${esc(tip)}">⚠ fehlt: ${esc(miss.join(", "))}</span>`:`<span class="pill ok" title="${esc(tip)}">Werkzeuge ok</span>`}
 function renderDb(){const d=S.db,sel=$("dbsel");

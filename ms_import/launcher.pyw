@@ -13,8 +13,12 @@ import importlib.util, json, msvcrt, os, socket, subprocess, sys, threading, tim
 from pathlib import Path
 
 BASE = Path(__file__).resolve().parent
-WORK = BASE / "work"
-WORK.mkdir(exist_ok=True)
+sys.path.insert(0, str(BASE))
+import paths  # noqa: E402
+
+paths.ensure_dirs()
+WORK = paths.WORK  # Arbeitsdateien im Benutzerprofil, der Programmordner kann schreibgeschuetzt sein
+WORK.mkdir(parents=True, exist_ok=True)
 LOG = WORK / "server.log"
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 PORT = 8765
@@ -23,7 +27,7 @@ IDLE_EXIT = 600  # Rueckfall: Ende nach 10 min ohne Anfrage der Oberflaeche (Fen
 MODULES = {"fastapi": "fastapi", "uvicorn": "uvicorn", "multipart": "python-multipart",
            "pymupdf": "pymupdf", "ocrmypdf": "ocrmypdf", "pypdf": "pypdf"}
 
-# pythonw hat keine Konsole: Ausgaben (auch von uvicorn) landen in work/server.log
+# pythonw hat keine Konsole: Ausgaben (auch von uvicorn) landen in server.log im Arbeitsordner
 if sys.stdout is None or sys.stderr is None or "pythonw" in Path(sys.executable).name.lower():
     _log = open(LOG, "a", encoding="utf-8", buffering=1)
     sys.stdout = sys.stderr = _log
@@ -159,7 +163,6 @@ def run():
 
     import uvicorn
     os.chdir(BASE)
-    sys.path.insert(0, str(BASE))
     import app as ms_app
 
     server = uvicorn.Server(uvicorn.Config(ms_app.app, host="127.0.0.1", port=port, log_level="warning"))

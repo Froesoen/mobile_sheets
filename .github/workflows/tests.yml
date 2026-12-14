@@ -1,0 +1,29 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      PYTHONUTF8: "1"
+      MS_IMPORT_CONFIG: ${{ github.workspace }}/_test/config
+      MS_IMPORT_WORK: ${{ github.workspace }}/_test/work
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Pakete
+        run: python -m pip install -r ms_import/requirements.txt httpx
+      - name: Tests
+        working-directory: ms_import
+        run: python -m unittest discover tests -v
