@@ -9,7 +9,6 @@
 #define Quelle "..\dist\MobileSheets-Import"
 #define Name "MobileSheets-Import"
 #define Start "{app}\umgebung\pythonw.exe"
-#define StartArgs """{app}\programm\launcher.pyw"""
 
 [Setup]
 AppId={{BA68BB95-A1A2-49A7-94C5-23A62D69945B}
@@ -55,12 +54,12 @@ Type: filesandordirs; Name: "{app}\umgebung"
 Type: filesandordirs; Name: "{app}\programm"
 
 [Icons]
-Name: "{group}\{#Name}"; Filename: "{#Start}"; Parameters: "{#StartArgs}"; WorkingDir: "{app}\programm"; IconFilename: "{app}\ms_import.ico"
+Name: "{group}\{#Name}"; Filename: "{#Start}"; Parameters: """{app}\programm\launcher.pyw"""; WorkingDir: "{app}\programm"; IconFilename: "{app}\ms_import.ico"
 Name: "{group}\{#Name} deinstallieren"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\{#Name}"; Filename: "{#Start}"; Parameters: "{#StartArgs}"; WorkingDir: "{app}\programm"; IconFilename: "{app}\ms_import.ico"; Tasks: desktop
+Name: "{autodesktop}\{#Name}"; Filename: "{#Start}"; Parameters: """{app}\programm\launcher.pyw"""; WorkingDir: "{app}\programm"; IconFilename: "{app}\ms_import.ico"; Tasks: desktop
 
 [Run]
-Filename: "{#Start}"; Parameters: "{#StartArgs}"; WorkingDir: "{app}\programm"; Description: "{#Name} jetzt starten"; Flags: postinstall nowait skipifsilent
+Filename: "{#Start}"; Parameters: """{app}\programm\launcher.pyw"""; WorkingDir: "{app}\programm"; Description: "{#Name} jetzt starten"; Flags: postinstall nowait skipifsilent
 
 [UninstallDelete]
 ; Vorkompilierte Dateien, die nach der Installation entstanden sind
